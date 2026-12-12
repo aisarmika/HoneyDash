@@ -12,6 +12,5 @@ bcrypt>=4.2
 cryptography>=43
 python-multipart>=0.0.9
 geoip2>=4.8
-aiosqlite>=0.20
 numpy>=1.26
 scikit-learn>=1.5

@@ -1,97 +1,127 @@
+"""Remote sensor ingest.
+
+POST /api/ingest/event   one JSON event
+POST /api/ingest/batch   JSON array of up to 500 events
+
+Authentication: ``X-Sensor-Key: <SENSOR_API_KEY>`` (ingest is disabled when
+the key is not configured). Payloads use Cowrie's field names; see
+docs/ingest-api.md for the accepted event families (cowrie.*, dionaea.*,
+web.*, and custom ids from authenticated sensors).
 """
-Remote Sensor Ingest — HD_UC_Remote
 
-Accepts Cowrie-format JSON events from remote honeypot sensors over HTTPS.
-Authentication: X-Sensor-Key header (shared secret, set via SENSOR_API_KEY env var).
-
-POST /api/ingest/event    — single JSON event
-POST /api/ingest/batch    — array of up to 500 JSON events
-
-The payload format is identical to a Cowrie JSON log line, e.g.:
-  {
-    "eventid": "cowrie.login.failed",
-    "timestamp": "2024-01-15T10:30:00.000000Z",
-    "src_ip": "1.2.3.4",
-    "src_port": 41022,
-    "dst_port": 22,
-    "username": "root",
-    "password": "123456",
-    "session": "abc123",
-    "sensor": "friend-vps-1"
-  }
-"""
 from __future__ import annotations
 
+import hmac
 import json
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, ValidationError
 
 from ..config import settings
-from ..services.log_collector import process_line
+from ..services.normalizer import from_ingest
+from ..services.pipeline import store_event
 
 router = APIRouter()
 
-_MAX_BATCH = 500
+MAX_BATCH = 500
+MAX_BODY_BYTES = 5 * 1024 * 1024
 
 
-def _check_key(x_sensor_key: str | None):
-    if not x_sensor_key or x_sensor_key != settings.sensor_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing X-Sensor-Key header",
-        )
+class IngestEvent(BaseModel):
+    """Validated envelope. Unknown extra fields are kept in raw_json."""
+
+    model_config = ConfigDict(extra="allow")
+
+    eventid: str = Field(pattern=r"^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+){1,4}$", max_length=64)
+    src_ip: IPvAnyAddress
+    timestamp: str | float | None = None
+    src_port: int | None = Field(None, ge=0, le=65535)
+    dst_port: int | None = Field(None, ge=0, le=65535)
+    session: str | None = Field(None, max_length=128)
+    session_id: str | None = Field(None, max_length=128)
+    sensor: str | None = Field(None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    protocol: str | None = Field(None, max_length=20)
+    severity: Literal["low", "medium", "high"] | None = None
+    attack_type: str | None = Field(None, max_length=64)
+
+
+def _check_key(x_sensor_key: str | None) -> None:
+    if not settings.ingest_enabled:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Ingest is disabled")
+    if not x_sensor_key or not hmac.compare_digest(
+        x_sensor_key.encode(), settings.sensor_api_key.encode()
+    ):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing X-Sensor-Key header")
+
+
+async def _read_json(request: Request) -> Any:
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Body too large")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Body too large")
+    try:
+        return json.loads(body)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Body must be valid JSON") from exc
+
+
+def _validate(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise ValueError("event must be a JSON object")
+    model = IngestEvent.model_validate(item)
+    data = {**item, **model.model_dump(exclude_unset=True)}
+    data["src_ip"] = str(model.src_ip)
+    return data
+
+
+def _error_text(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        first = exc.errors()[0]
+        loc = ".".join(str(p) for p in first.get("loc", ())) or "event"
+        return f"{loc}: {first.get('msg')}"
+    return str(exc)
 
 
 @router.post("/event", status_code=202)
-async def ingest_event(
-    request: Request,
-    x_sensor_key: str | None = Header(default=None),
-):
-    """Accept a single Cowrie-format JSON event from a remote sensor."""
+async def ingest_event(request: Request, x_sensor_key: str | None = Header(default=None)):
     _check_key(x_sensor_key)
-
+    body = await _read_json(request)
     try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Request body must be valid JSON")
-
-    if not isinstance(body, dict):
-        raise HTTPException(status_code=400, detail="Expected a JSON object")
-
-    line = json.dumps(body)
-    await process_line(line)
-    return {"accepted": 1}
+        data = _validate(body)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _error_text(exc)) from exc
+    ev = from_ingest(data)
+    if ev is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported event")
+    result = await store_event(ev)
+    return {"accepted": 1, "duplicate": result.event_db_id is None and ev.stored}
 
 
 @router.post("/batch", status_code=202)
-async def ingest_batch(
-    request: Request,
-    x_sensor_key: str | None = Header(default=None),
-):
-    """Accept up to 500 Cowrie-format JSON events in one request."""
+async def ingest_batch(request: Request, x_sensor_key: str | None = Header(default=None)):
     _check_key(x_sensor_key)
-
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Request body must be valid JSON")
-
+    body = await _read_json(request)
     if not isinstance(body, list):
-        raise HTTPException(status_code=400, detail="Expected a JSON array")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Expected a JSON array")
+    if len(body) > MAX_BATCH:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"Max {MAX_BATCH} events")
 
-    if len(body) > _MAX_BATCH:
-        raise HTTPException(status_code=413, detail=f"Batch too large (max {_MAX_BATCH})")
-
-    accepted = 0
-    errors = 0
-    for item in body:
-        if not isinstance(item, dict):
-            errors += 1
-            continue
+    accepted = rejected = 0
+    errors: list[dict[str, Any]] = []
+    for index, item in enumerate(body):
         try:
-            await process_line(json.dumps(item))
+            ev = from_ingest(_validate(item))
+            if ev is None:
+                raise ValueError("unsupported event")
+            await store_event(ev)
             accepted += 1
-        except Exception:
-            errors += 1
-
-    return {"accepted": accepted, "errors": errors, "total": len(body)}
+        except (ValidationError, ValueError) as exc:
+            rejected += 1
+            if len(errors) < 10:
+                errors.append({"index": index, "error": _error_text(exc)})
+    return {"accepted": accepted, "rejected": rejected, "total": len(body), "errors": errors}

@@ -1,148 +1,107 @@
-"""
-Alert Rules CRUD — HD_UC_11
+"""Alert rule management. Analysts can read rules; only admins change them."""
 
-Conditions:
-  login_attempts_gt   — session.login_attempts > threshold
-  login_success       — any successful login (threshold ignored)
-  commands_run_gt     — session.commands_run > threshold
-  files_downloaded_gt — session.files_downloaded > threshold
-"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import require_admin
 from ..database import get_db
 from ..models import AlertRule
+from ..rbac import data_router
+from ..services.alerting import CONDITIONS, DEFAULT_PORT_SCAN_WINDOW, invalidate_rule_cache
 
-router = APIRouter()
+router = data_router()
 
-VALID_CONDITIONS = {
+ConditionName = Literal[
     "login_attempts_gt",
     "login_success",
     "commands_run_gt",
     "files_downloaded_gt",
-}
-
-CONDITION_LABELS = {
-    "login_attempts_gt":   "Login Attempts >",
-    "login_success":       "Any Successful Login",
-    "commands_run_gt":     "Commands Run >",
-    "files_downloaded_gt": "Files Downloaded >",
-}
-
-DEFAULT_RULES = [
-    {"name": "SSH Brute Force",     "condition": "login_attempts_gt",   "threshold": 10, "severity": "high"},
-    {"name": "Successful Login",    "condition": "login_success",        "threshold": 1,  "severity": "high"},
-    {"name": "Command Execution",   "condition": "commands_run_gt",      "threshold": 0,  "severity": "medium"},
-    {"name": "Malware Download",    "condition": "files_downloaded_gt",  "threshold": 0,  "severity": "high"},
+    "distinct_ports_gt",
 ]
+assert set(ConditionName.__args__) == set(CONDITIONS)  # keep the two lists in sync
 
 
 def _rule_to_dict(r: AlertRule) -> dict:
+    cond = CONDITIONS.get(r.condition)
     return {
-        "id":           r.id,
-        "name":         r.name,
-        "condition":    r.condition,
-        "condition_label": CONDITION_LABELS.get(r.condition, r.condition),
-        "threshold":    r.threshold,
-        "severity":     r.severity,
-        "enabled":      r.enabled,
-        "created_at":   r.created_at.isoformat() + "Z" if r.created_at else None,
+        "id": r.id,
+        "name": r.name,
+        "condition": r.condition,
+        "condition_label": cond.label if cond else r.condition,
+        "scope": cond.scope if cond else None,
+        "threshold": r.threshold,
+        "window_minutes": r.window_minutes,
+        "severity": r.severity,
+        "enabled": r.enabled,
+        "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
     }
 
 
-# ─── Pydantic schemas ────────────────────────────────────────────────────────
-
 class RuleCreate(BaseModel):
-    name:      str = Field(..., min_length=1, max_length=255)
-    condition: str
-    threshold: int = Field(1, ge=0)
-    severity:  str = Field("high", pattern="^(high|medium|low)$")
-    enabled:   bool = True
+    name: str = Field(..., min_length=1, max_length=255)
+    condition: ConditionName
+    threshold: int = Field(1, ge=0, le=1_000_000)
+    window_minutes: int | None = Field(None, ge=1, le=1440)
+    severity: Literal["low", "medium", "high"] = "high"
+    enabled: bool = True
 
 
 class RuleUpdate(BaseModel):
-    name:      str | None = Field(None, min_length=1, max_length=255)
-    condition: str | None = None
-    threshold: int | None = Field(None, ge=0)
-    severity:  str | None = Field(None, pattern="^(high|medium|low)$")
-    enabled:   bool | None = None
+    name: str | None = Field(None, min_length=1, max_length=255)
+    condition: ConditionName | None = None
+    threshold: int | None = Field(None, ge=0, le=1_000_000)
+    window_minutes: int | None = Field(None, ge=1, le=1440)
+    severity: Literal["low", "medium", "high"] | None = None
+    enabled: bool | None = None
 
-
-# ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.get("")
-async def list_rules(
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
-    result = await db.execute(select(AlertRule).order_by(AlertRule.id))
-    return {"rules": [_rule_to_dict(r) for r in result.scalars()]}
+async def list_rules(db: AsyncSession = Depends(get_db)):
+    rules = (await db.execute(select(AlertRule).order_by(AlertRule.id))).scalars()
+    return {
+        "rules": [_rule_to_dict(r) for r in rules],
+        "conditions": {k: {"label": c.label, "scope": c.scope} for k, c in CONDITIONS.items()},
+    }
 
 
-@router.post("", status_code=201)
-async def create_rule(
-    body: RuleCreate,
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
-    if body.condition not in VALID_CONDITIONS:
-        raise HTTPException(400, f"Invalid condition. Choose from: {', '.join(VALID_CONDITIONS)}")
-    rule = AlertRule(**body.model_dump())
+@router.post("", status_code=201, dependencies=[Depends(require_admin)])
+async def create_rule(body: RuleCreate, db: AsyncSession = Depends(get_db)):
+    values = body.model_dump()
+    if CONDITIONS[body.condition].scope == "source" and not values["window_minutes"]:
+        values["window_minutes"] = DEFAULT_PORT_SCAN_WINDOW
+    rule = AlertRule(**values)
     db.add(rule)
     await db.commit()
     await db.refresh(rule)
+    invalidate_rule_cache()
     return _rule_to_dict(rule)
 
 
-@router.put("/{rule_id}")
-async def update_rule(
-    rule_id: int,
-    body: RuleUpdate,
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
-    result = await db.execute(select(AlertRule).where(AlertRule.id == rule_id))
-    rule = result.scalar_one_or_none()
+@router.put("/{rule_id}", dependencies=[Depends(require_admin)])
+async def update_rule(rule_id: int, body: RuleUpdate, db: AsyncSession = Depends(get_db)):
+    rule = await db.get(AlertRule, rule_id)
     if not rule:
         raise HTTPException(404, "Rule not found")
-    updates = body.model_dump(exclude_unset=True)
-    if "condition" in updates and updates["condition"] not in VALID_CONDITIONS:
-        raise HTTPException(400, f"Invalid condition.")
-    for k, v in updates.items():
-        setattr(rule, k, v)
+    for key, value in body.model_dump(exclude_unset=True).items():
+        setattr(rule, key, value)
     await db.commit()
     await db.refresh(rule)
+    invalidate_rule_cache()
     return _rule_to_dict(rule)
 
 
-@router.delete("/{rule_id}")
-async def delete_rule(
-    rule_id: int,
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
-    result = await db.execute(select(AlertRule).where(AlertRule.id == rule_id))
-    rule = result.scalar_one_or_none()
+@router.delete("/{rule_id}", dependencies=[Depends(require_admin)])
+async def delete_rule(rule_id: int, db: AsyncSession = Depends(get_db)):
+    rule = await db.get(AlertRule, rule_id)
     if not rule:
         raise HTTPException(404, "Rule not found")
     await db.delete(rule)
     await db.commit()
+    invalidate_rule_cache()
     return {"deleted": True}
-
-
-# ─── Seeder ──────────────────────────────────────────────────────────────────
-
-async def seed_default_rules(db: AsyncSession) -> None:
-    """Insert default rules if the table is empty."""
-    count = await db.scalar(select(AlertRule.id).limit(1))
-    if count is not None:
-        return  # already seeded
-    for r in DEFAULT_RULES:
-        db.add(AlertRule(**r))
-    await db.commit()
-    print("[alert_rules] Default rules seeded.", flush=True)

@@ -1,206 +1,211 @@
+"""Alerts = persisted rule hits (see services/alerting.py).
+
+Workflow: new -> acknowledged -> resolved (and back to new if reopened).
+Viewers can list alerts (redacted); analysts and admins triage them.
+"""
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import require_analyst
 from ..database import get_db
-from ..models import AlertInvestigation, Event, IPEnrichment
+from ..models import Alert, Event, IPEnrichment, Session, User
+from ..rbac import data_router
+from ..services.alerting import alert_to_dict
+from ..services.normalizer import utcnow
 
-router = APIRouter()
+router = data_router()
 
-_TABLE_READY = False
+STATUSES = ("new", "acknowledged", "resolved")
 
 
-class AlertAction(BaseModel):
-    action: str = Field(..., pattern="^(reviewed|false_positive|escalated|open|note)$")
+class StatusChange(BaseModel):
+    status: Literal["new", "acknowledged", "resolved"]
     note: str | None = Field(None, max_length=4000)
 
 
-async def _ensure_investigation_table(db: AsyncSession) -> None:
-    """Create the investigation table if the local server was not restarted cleanly."""
-    global _TABLE_READY
-    if _TABLE_READY:
-        return
-    def _create(sync_session):
-        AlertInvestigation.__table__.create(bind=sync_session.connection(), checkfirst=True)
-    await db.run_sync(_create)
-    _TABLE_READY = True
+class NoteChange(BaseModel):
+    note: str = Field(max_length=4000)
 
 
-def _now_utc() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
-def _case_to_dict(case: AlertInvestigation | None) -> dict:
-    return {
-        "status": case.status if case else "open",
-        "note": case.note if case else None,
-        "reviewed_at": case.reviewed_at.isoformat() + "Z" if case and case.reviewed_at else None,
-        "false_positive_at": case.false_positive_at.isoformat() + "Z" if case and case.false_positive_at else None,
-        "escalated_at": case.escalated_at.isoformat() + "Z" if case and case.escalated_at else None,
-        "updated_by": case.updated_by if case else None,
-    }
-
-
-def _alert_to_dict(ev: Event, enrich: IPEnrichment | None, case: AlertInvestigation | None) -> dict:
-    return {
-        "id": ev.id,
-        "event_id": ev.event_id,
-        "session_id": ev.session_id,
-        "src_ip": ev.src_ip,
-        "src_port": ev.src_port,
-        "dst_port": ev.dst_port,
-        "timestamp": ev.timestamp.isoformat() + "Z" if ev.timestamp else None,
-        "sensor": ev.sensor,
-        "protocol": ev.protocol,
-        "username": ev.username,
-        "password": ev.password,
-        "command_input": ev.command_input,
-        "download_url": ev.download_url,
-        "severity": ev.severity,
-        "attack_type": ev.attack_type,
-        "country": enrich.country if enrich else None,
-        "country_code": enrich.country_code if enrich else None,
-        "city": enrich.city if enrich else None,
-        "isp": enrich.isp if enrich else None,
-        "investigation": _case_to_dict(case),
-    }
-
-
-def _filters(severity: str, sensor: str, status: str):
-    filters = []
-    if severity:
-        filters.append(Event.severity == severity)
-    else:
-        filters.append(Event.severity == "high")
-    if sensor:
-        filters.append(Event.sensor == sensor)
-    if status:
-        if status == "open":
-            filters.append(or_(AlertInvestigation.status.is_(None), AlertInvestigation.status == "open"))
-        else:
-            filters.append(AlertInvestigation.status == status)
-    return filters
+def _with_geo(alert: Alert, geo: IPEnrichment | None) -> dict:
+    data = alert_to_dict(alert)
+    data["country"] = geo.country if geo else None
+    data["country_code"] = geo.country_code if geo else None
+    return data
 
 
 @router.get("")
 async def list_alerts(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    severity: str = Query("high"),
-    sensor: str = Query(""),
-    status: str = Query(""),
+    status: Literal["", "new", "acknowledged", "resolved", "open"] = Query(""),
+    severity: Literal["", "low", "medium", "high"] = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
-    await _ensure_investigation_table(db)
-    filters = _filters(severity, sensor, status)
-    base = (
-        select(Event, IPEnrichment, AlertInvestigation)
-        .outerjoin(IPEnrichment, IPEnrichment.ip_address == Event.src_ip)
-        .outerjoin(AlertInvestigation, AlertInvestigation.event_id == Event.id)
-        .where(and_(*filters))
-    )
-    total_q = (
-        select(func.count(Event.id))
-        .outerjoin(AlertInvestigation, AlertInvestigation.event_id == Event.id)
-        .where(and_(*filters))
-    )
-    total = await db.scalar(total_q)
-    result = await db.execute(base.order_by(Event.timestamp.desc()).limit(limit).offset(offset))
-    rows = result.fetchall()
+    filters = []
+    if status == "open":
+        filters.append(Alert.status != "resolved")
+    elif status:
+        filters.append(Alert.status == status)
+    if severity:
+        filters.append(Alert.severity == severity)
+    if sensor:
+        filters.append(Alert.sensor == sensor)
+
+    total = await db.scalar(select(func.count(Alert.id)).where(*filters))
+    rows = (
+        await db.execute(
+            select(Alert, IPEnrichment)
+            .outerjoin(IPEnrichment, IPEnrichment.ip_address == Alert.src_ip)
+            .where(*filters)
+            .order_by(Alert.created_at.desc(), Alert.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
     return {
         "total": total or 0,
         "limit": limit,
         "offset": offset,
-        "items": [_alert_to_dict(ev, enrich, case) for ev, enrich, case in rows],
+        "items": [_with_geo(a, g) for a, g in rows],
     }
 
 
 @router.get("/stats")
-async def alert_stats(
-    sensor: str = Query(""),
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
-    await _ensure_investigation_table(db)
-    event_filters = [Event.severity == "high"]
-    if sensor:
-        event_filters.append(Event.sensor == sensor)
-    cutoff = _now_utc() - timedelta(hours=24)
-    high_24h = await db.scalar(
-        select(func.count(Event.id)).where(*event_filters, Event.timestamp >= cutoff)
+async def alert_stats(sensor: str = Query("", max_length=64), db: AsyncSession = Depends(get_db)):
+    filters = [Alert.sensor == sensor] if sensor else []
+    by_status = dict(
+        (
+            await db.execute(
+                select(Alert.status, func.count(Alert.id)).where(*filters).group_by(Alert.status)
+            )
+        ).all()
     )
-    open_count = await db.scalar(
-        select(func.count(Event.id))
-        .outerjoin(AlertInvestigation, AlertInvestigation.event_id == Event.id)
-        .where(*event_filters, or_(AlertInvestigation.status.is_(None), AlertInvestigation.status == "open"))
+    by_severity = dict(
+        (
+            await db.execute(
+                select(Alert.severity, func.count(Alert.id))
+                .where(*filters, Alert.status != "resolved")
+                .group_by(Alert.severity)
+            )
+        ).all()
     )
-    reviewed = await db.scalar(
-        select(func.count(AlertInvestigation.id))
-        .join(Event, Event.id == AlertInvestigation.event_id)
-        .where(*event_filters, AlertInvestigation.status == "reviewed")
-    )
-    false_pos = await db.scalar(
-        select(func.count(AlertInvestigation.id))
-        .join(Event, Event.id == AlertInvestigation.event_id)
-        .where(*event_filters, AlertInvestigation.status == "false_positive")
-    )
-    escalated = await db.scalar(
-        select(func.count(AlertInvestigation.id))
-        .join(Event, Event.id == AlertInvestigation.event_id)
-        .where(*event_filters, AlertInvestigation.status == "escalated")
+    last_24h = await db.scalar(
+        select(func.count(Alert.id)).where(*filters, Alert.created_at >= utcnow() - timedelta(hours=24))
     )
     return {
-        "high_24h": high_24h or 0,
-        "open": open_count or 0,
-        "reviewed": reviewed or 0,
-        "false_positive": false_pos or 0,
-        "escalated": escalated or 0,
+        **{s: by_status.get(s, 0) for s in STATUSES},
+        "open": by_status.get("new", 0) + by_status.get("acknowledged", 0),
+        "last_24h": last_24h or 0,
+        "open_by_severity": {s: by_severity.get(s, 0) for s in ("high", "medium", "low")},
     }
 
 
-@router.post("/{event_id}/action")
-async def update_alert_action(
-    event_id: int,
-    body: AlertAction,
+@router.get("/{alert_id}")
+async def get_alert(alert_id: int, db: AsyncSession = Depends(get_db)):
+    row = (
+        await db.execute(
+            select(Alert, IPEnrichment)
+            .outerjoin(IPEnrichment, IPEnrichment.ip_address == Alert.src_ip)
+            .where(Alert.id == alert_id)
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert, geo = row
+    data = _with_geo(alert, geo)
+    data["isp"] = geo.isp if geo else None
+    data["vt_malicious"] = geo.vt_malicious if geo else None
+    data["session"] = None
+    data["events"] = []
+    if alert.session_id:
+        sess = await db.scalar(select(Session).where(Session.session_id == alert.session_id))
+        if sess:
+            data["session"] = {
+                "session_id": sess.session_id,
+                "start_time": sess.start_time.isoformat() + "Z",
+                "end_time": sess.end_time.isoformat() + "Z" if sess.end_time else None,
+                "protocol": sess.protocol,
+                "dst_port": sess.dst_port,
+                "login_attempts": sess.login_attempts,
+                "login_success": sess.login_success,
+                "commands_run": sess.commands_run,
+                "files_downloaded": sess.files_downloaded,
+                "severity": sess.severity,
+                "attack_type": sess.attack_type,
+            }
+            events = (
+                await db.execute(
+                    select(Event)
+                    .where(Event.session_id == alert.session_id)
+                    .order_by(Event.timestamp)
+                    .limit(200)
+                )
+            ).scalars()
+            data["events"] = [
+                {
+                    "id": e.id,
+                    "event_id": e.event_id,
+                    "timestamp": e.timestamp.isoformat() + "Z",
+                    "username": e.username,
+                    "password": e.password,
+                    "command_input": e.command_input,
+                    "download_url": e.download_url,
+                    "severity": e.severity,
+                    "attack_type": e.attack_type,
+                }
+                for e in events
+            ]
+    return data
+
+
+@router.post("/{alert_id}/status")
+async def change_status(
+    alert_id: int,
+    body: StatusChange,
     db: AsyncSession = Depends(get_db),
-    user: str = Depends(get_current_user),
+    user: User = Depends(require_analyst),
 ):
-    await _ensure_investigation_table(db)
-    event = await db.scalar(select(Event).where(Event.id == event_id))
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
-
-    case = await db.scalar(select(AlertInvestigation).where(AlertInvestigation.event_id == event_id))
-    if not case:
-        case = AlertInvestigation(event_id=event_id)
-        db.add(case)
-
-    now = _now_utc()
-    if body.action == "reviewed":
-        case.status = "reviewed"
-        case.reviewed_at = now
-    elif body.action == "false_positive":
-        case.status = "false_positive"
-        case.false_positive_at = now
-    elif body.action == "escalated":
-        case.status = "escalated"
-        case.escalated_at = now
-    elif body.action == "open":
-        case.status = "open"
-    elif body.action == "note":
-        case.status = case.status or "open"
-
+    alert = await db.get(Alert, alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    now = utcnow()
+    if body.status == "acknowledged":
+        alert.acknowledged_at, alert.acknowledged_by = now, user.email
+    elif body.status == "resolved":
+        if alert.acknowledged_at is None:
+            alert.acknowledged_at, alert.acknowledged_by = now, user.email
+        alert.resolved_at, alert.resolved_by = now, user.email
+    else:  # reopened
+        alert.resolved_at = alert.resolved_by = None
+    alert.status = body.status
     if body.note is not None:
-        case.note = body.note.strip() or None
-
-    case.updated_by = user
+        alert.note = body.note.strip() or None
     await db.commit()
-    await db.refresh(case)
-    return {"event_id": event_id, "investigation": _case_to_dict(case)}
+    await db.refresh(alert)
+    return alert_to_dict(alert)
+
+
+@router.post("/{alert_id}/note")
+async def set_note(
+    alert_id: int,
+    body: NoteChange,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_analyst),
+):
+    alert = await db.get(Alert, alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.note = body.note.strip() or None
+    await db.commit()
+    await db.refresh(alert)
+    return alert_to_dict(alert)
