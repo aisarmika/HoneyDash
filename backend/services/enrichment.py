@@ -121,9 +121,7 @@ def _geo_values(geo: GeoResult) -> dict:
 
 
 async def _get_row(db, ip: str) -> IPEnrichment | None:
-    return (
-        await db.execute(select(IPEnrichment).where(IPEnrichment.ip_address == ip))
-    ).scalar_one_or_none()
+    return (await db.execute(select(IPEnrichment).where(IPEnrichment.ip_address == ip))).scalar_one_or_none()
 
 
 async def enrich_geo(ip: str) -> IPEnrichment | None:
@@ -215,9 +213,7 @@ async def upgrade_severity(ip: str, new_sev: str) -> None:
     async with AsyncSessionLocal() as db:
         for model in (Event, Session):
             await db.execute(
-                update(model)
-                .where(model.src_ip == ip, model.severity.in_(lower))
-                .values(severity=new_sev)
+                update(model).where(model.src_ip == ip, model.severity.in_(lower)).values(severity=new_sev)
             )
         await db.commit()
 

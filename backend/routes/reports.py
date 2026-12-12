@@ -1,4 +1,5 @@
 """HD_UC_10 — Reports: aggregated analytics endpoints + CSV export."""
+
 import csv
 import io
 import re
@@ -46,6 +47,7 @@ def _all_days(since: datetime, days: int) -> list[str]:
 # Summary KPIs
 # ---------------------------------------------------------------------------
 
+
 @router.get("/summary")
 async def get_summary(
     days: int = Query(7, ge=1, le=365),
@@ -57,19 +59,23 @@ async def get_summary(
     ev_q = select(func.count(Event.id)).where(Event.timestamp >= since)
     sess_q = select(func.count(Session.id)).where(Session.start_time >= since)
     high_q = select(func.count(Event.id)).where(Event.timestamp >= since, Event.severity == "high")
-    login_q = select(func.count(Session.id)).where(Session.start_time >= since, Session.login_success.is_(True))
-    malware_q = select(func.coalesce(func.sum(Session.files_downloaded), 0)).where(Session.start_time >= since)
+    login_q = select(func.count(Session.id)).where(
+        Session.start_time >= since, Session.login_success.is_(True)
+    )
+    malware_q = select(func.coalesce(func.sum(Session.files_downloaded), 0)).where(
+        Session.start_time >= since
+    )
 
     if sensor:
-        ev_q      = ev_q.where(Event.sensor == sensor)
-        sess_q    = sess_q.where(Session.sensor == sensor)
-        high_q    = high_q.where(Event.sensor == sensor)
-        login_q   = login_q.where(Session.sensor == sensor)
+        ev_q = ev_q.where(Event.sensor == sensor)
+        sess_q = sess_q.where(Session.sensor == sensor)
+        high_q = high_q.where(Event.sensor == sensor)
+        login_q = login_q.where(Session.sensor == sensor)
         malware_q = malware_q.where(Session.sensor == sensor)
 
-    total_events    = await db.scalar(ev_q) or 0
-    total_sessions  = await db.scalar(sess_q) or 0
-    high_severity   = await db.scalar(high_q) or 0
+    total_events = await db.scalar(ev_q) or 0
+    total_sessions = await db.scalar(sess_q) or 0
+    high_severity = await db.scalar(high_q) or 0
     login_successes = await db.scalar(login_q) or 0
     malware_downloads = int(await db.scalar(malware_q) or 0)
 
@@ -112,6 +118,7 @@ async def get_summary(
 # Daily timeline
 # ---------------------------------------------------------------------------
 
+
 @router.get("/timeline")
 async def get_timeline(
     days: int = Query(7, ge=1, le=365),
@@ -143,6 +150,7 @@ async def get_timeline(
 # Attack type distribution
 # ---------------------------------------------------------------------------
 
+
 @router.get("/attack-types")
 async def get_attack_types(
     days: int = Query(7, ge=1, le=365),
@@ -151,9 +159,8 @@ async def get_attack_types(
 ):
     since = _since(days)
 
-    q = (
-        select(Event.attack_type, func.count(Event.id).label("cnt"))
-        .where(Event.timestamp >= since, Event.attack_type.isnot(None))
+    q = select(Event.attack_type, func.count(Event.id).label("cnt")).where(
+        Event.timestamp >= since, Event.attack_type.isnot(None)
     )
     if sensor:
         q = q.where(Event.sensor == sensor)
@@ -177,6 +184,7 @@ async def get_attack_types(
 # ---------------------------------------------------------------------------
 # Severity trend (stacked bar per day)
 # ---------------------------------------------------------------------------
+
 
 @router.get("/severity-trend")
 async def get_severity_trend(
@@ -218,15 +226,16 @@ async def get_severity_trend(
     return {
         "days": days,
         "labels": all_days,
-        "high":   [high_map.get(d, 0) for d in all_days],
+        "high": [high_map.get(d, 0) for d in all_days],
         "medium": [medium_map.get(d, 0) for d in all_days],
-        "low":    [low_map.get(d, 0) for d in all_days],
+        "low": [low_map.get(d, 0) for d in all_days],
     }
 
 
 # ---------------------------------------------------------------------------
 # Top attackers
 # ---------------------------------------------------------------------------
+
 
 @router.get("/top-attackers")
 async def get_top_attackers(
@@ -277,6 +286,7 @@ async def get_top_attackers(
 # Top countries
 # ---------------------------------------------------------------------------
 
+
 @router.get("/top-countries")
 async def get_top_countries(
     days: int = Query(7, ge=1, le=365),
@@ -326,6 +336,7 @@ async def get_top_countries(
 # CSV export (streaming)
 # ---------------------------------------------------------------------------
 
+
 @router.get("/export/csv")
 async def export_csv(
     days: int = Query(7, ge=1, le=365),
@@ -365,11 +376,22 @@ async def export_csv(
     def _generate():
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow([
-            "timestamp", "src_ip", "sensor", "country", "city",
-            "event_type", "attack_type", "severity",
-            "username", "password", "command", "download_url",
-        ])
+        writer.writerow(
+            [
+                "timestamp",
+                "src_ip",
+                "sensor",
+                "country",
+                "city",
+                "event_type",
+                "attack_type",
+                "severity",
+                "username",
+                "password",
+                "command",
+                "download_url",
+            ]
+        )
         yield buf.getvalue()
         buf.truncate(0)
         buf.seek(0)

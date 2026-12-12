@@ -54,9 +54,7 @@ async def send_telegram(bot_token: str, chat_id: str, text: str) -> tuple[bool, 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
-            resp = await client.post(
-                url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
-            )
+            resp = await client.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
         return resp.status_code < 300, f"HTTP {resp.status_code}"
     except httpx.HTTPError as exc:
         return False, f"Request failed: {type(exc).__name__}"

@@ -152,9 +152,7 @@ async def evaluate(
     return created
 
 
-async def _source_rule_hit(
-    db, rule: AlertRule, src_ip: str, at: datetime
-) -> tuple[str | None, str]:
+async def _source_rule_hit(db, rule: AlertRule, src_ip: str, at: datetime) -> tuple[str | None, str]:
     window = rule.window_minutes or DEFAULT_PORT_SCAN_WINDOW
     bucket = int(at.replace(tzinfo=UTC).timestamp()) // (window * 60)
     key = f"rule:{rule.id}:src:{src_ip}:{bucket}"

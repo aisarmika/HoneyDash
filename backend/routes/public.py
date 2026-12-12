@@ -11,7 +11,7 @@ Disable entirely with PUBLIC_DASHBOARD_ENABLED=false.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text
@@ -32,7 +32,7 @@ router = APIRouter(dependencies=[Depends(_public_enabled)])
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 @router.get("/stats")
@@ -40,22 +40,16 @@ async def public_stats(db: AsyncSession = Depends(get_db)):
     """Aggregate stats — no IPs, no sensitive fields."""
     cutoff = _now_utc() - timedelta(hours=24)
 
-    total = await db.scalar(
-        select(func.count(Event.id)).where(Event.timestamp >= cutoff)
-    )
+    total = await db.scalar(select(func.count(Event.id)).where(Event.timestamp >= cutoff))
     unique_sources = await db.scalar(
         select(func.count(func.distinct(Event.src_ip))).where(Event.timestamp >= cutoff)
     )
     high_sev = await db.scalar(
-        select(func.count(Event.id)).where(
-            Event.timestamp >= cutoff, Event.severity == "high"
-        )
+        select(func.count(Event.id)).where(Event.timestamp >= cutoff, Event.severity == "high")
     )
     total_sessions = await db.scalar(select(func.count(Session.id)))
     countries = await db.scalar(
-        select(func.count(func.distinct(IPEnrichment.country))).where(
-            IPEnrichment.country.isnot(None)
-        )
+        select(func.count(func.distinct(IPEnrichment.country))).where(IPEnrichment.country.isnot(None))
     )
     anomalies = await db.scalar(
         select(func.count(Session.id)).where(Session.is_anomaly == True)  # noqa: E712
@@ -68,7 +62,7 @@ async def public_stats(db: AsyncSession = Depends(get_db)):
         "total_sessions": total_sessions or 0,
         "countries_seen": countries or 0,
         "ml_anomalies": anomalies or 0,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
     }
 
 

@@ -26,8 +26,12 @@ logger = logging.getLogger("honeydash.simulate")
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default=os.getenv("BACKEND_URL", "http://localhost:8000"))
-    parser.add_argument("--rate", type=float, default=float(os.getenv("SIM_SESSIONS_PER_MIN", "6")),
-                        help="attack sessions per minute")
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=float(os.getenv("SIM_SESSIONS_PER_MIN", "6")),
+        help="attack sessions per minute",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -49,8 +53,11 @@ def main() -> None:
             except httpx.HTTPError as exc:
                 logger.warning("Ingest failed: %s", exc)
                 time.sleep(5)
-        logger.info("Simulated %s from %s (%d events)", records[0]["eventid"], records[0]["src_ip"], len(records))
+        logger.info(
+            "Simulated %s from %s (%d events)", records[0]["eventid"], records[0]["src_ip"], len(records)
+        )
         time.sleep(rng.expovariate(args.rate / 60))
+
 
 if __name__ == "__main__":
     main()

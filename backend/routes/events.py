@@ -52,9 +52,7 @@ async def list_events(
 ):
     if src_ip and not has_role(user, "analyst"):
         raise HTTPException(status_code=403, detail="Filtering by IP requires the analyst role")
-    q = select(Event, IPEnrichment).outerjoin(
-        IPEnrichment, IPEnrichment.ip_address == Event.src_ip
-    )
+    q = select(Event, IPEnrichment).outerjoin(IPEnrichment, IPEnrichment.ip_address == Event.src_ip)
     filters = []
     if severity:
         filters.append(Event.severity == severity)

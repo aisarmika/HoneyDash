@@ -1,0 +1,40 @@
+# Tooling configuration only; the application is packaged by backend/Dockerfile.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+extend-exclude = ["frontend", "backend/migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "S", "SIM", "ASYNC", "RUF100"]
+ignore = [
+    "B008",   # FastAPI's Depends()/Query() defaults are idiomatic
+    "S101",   # assert is fine in tests and for type narrowing
+    "S311",   # random is used for demo data, not security
+    "S104",   # binding 0.0.0.0 inside containers is intended
+    "SIM105", # explicit try/except is clearer in a few hot paths
+    "E501",   # ruff format wraps code; long SQL and message strings are left intact
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
+# These modules build SQL from constant clause strings only ("AND sensor = :sensor");
+# every value is a bound parameter. Tests cover the filters.
+"backend/routes/dashboard.py" = ["S608"]
+"backend/routes/reports.py" = ["S608"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["backend"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+addopts = "-ra"
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["backend"]
+omit = ["backend/migrations/*", "backend/demo/simulate.py"]
+concurrency = ["greenlet", "thread"]

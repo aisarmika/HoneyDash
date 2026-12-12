@@ -8,6 +8,7 @@ GET /api/remediation/session/{session_id}
   → returns steps enriched with session context
     (extra urgency flags if login succeeded, malware downloaded, ML anomaly, etc.)
 """
+
 from __future__ import annotations
 
 from fastapi import Depends, Query
@@ -193,6 +194,7 @@ def _get_steps(attack_type: str | None) -> dict:
 
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
+
 @router.get("")
 async def get_remediation_by_type(
     attack_type: str = Query("", max_length=64),
@@ -231,46 +233,56 @@ async def get_remediation_for_session(
     context_alerts: list[dict] = []
 
     if sess.login_success:
-        context_alerts.append({
-            "level": "critical",
-            "icon": "fa-radiation-alt",
-            "message": "CRITICAL: attacker logged in successfully. Contain immediately.",
-        })
+        context_alerts.append(
+            {
+                "level": "critical",
+                "icon": "fa-radiation-alt",
+                "message": "CRITICAL: attacker logged in successfully. Contain immediately.",
+            }
+        )
 
     if (sess.files_downloaded or 0) > 0:
-        context_alerts.append({
-            "level": "danger",
-            "icon": "fa-virus",
-            "message": f"{sess.files_downloaded} file(s) downloaded — potential malware deployment. Isolate host immediately.",
-        })
+        context_alerts.append(
+            {
+                "level": "danger",
+                "icon": "fa-virus",
+                "message": f"{sess.files_downloaded} file(s) downloaded — potential malware deployment. Isolate host immediately.",
+            }
+        )
 
     if sess.is_anomaly:
         score = f" (anomaly score: {sess.anomaly_score:.4f})" if sess.anomaly_score is not None else ""
-        context_alerts.append({
-            "level": "warning",
-            "icon": "fa-robot",
-            "message": f"ML model flagged this session as anomalous{score}. Behaviour deviates significantly from normal attack patterns.",
-        })
+        context_alerts.append(
+            {
+                "level": "warning",
+                "icon": "fa-robot",
+                "message": f"ML model flagged this session as anomalous{score}. Behaviour deviates significantly from normal attack patterns.",
+            }
+        )
 
     if (sess.commands_run or 0) > 10:
-        context_alerts.append({
-            "level": "warning",
-            "icon": "fa-terminal",
-            "message": f"{sess.commands_run} commands executed — review the full command list in the session timeline.",
-        })
+        context_alerts.append(
+            {
+                "level": "warning",
+                "icon": "fa-terminal",
+                "message": f"{sess.commands_run} commands executed — review the full command list in the session timeline.",
+            }
+        )
 
     if enrich and enrich.vt_malicious and enrich.vt_malicious >= 3:
-        context_alerts.append({
-            "level": "danger",
-            "icon": "fa-shield-virus",
-            "message": f"VirusTotal flagged this IP as malicious: {enrich.vt_malicious}/{enrich.vt_total} engines.",
-        })
+        context_alerts.append(
+            {
+                "level": "danger",
+                "icon": "fa-shield-virus",
+                "message": f"VirusTotal flagged this IP as malicious: {enrich.vt_malicious}/{enrich.vt_total} engines.",
+            }
+        )
 
     return {
         "attack_type": sess.attack_type or "Unknown",
-        "session_id":  session_id,
-        "src_ip":      sess.src_ip,
-        "country":     enrich.country if enrich else None,
+        "session_id": session_id,
+        "src_ip": sess.src_ip,
+        "country": enrich.country if enrich else None,
         "context_alerts": context_alerts,
         **steps,
     }

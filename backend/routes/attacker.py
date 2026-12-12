@@ -1,4 +1,5 @@
 """Attacker profile: full per-IP aggregation — sessions, events, enrichment, stats."""
+
 from fastapi import Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,41 +21,27 @@ async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=422, detail="Not a valid IP address")
     ip = normalized
     # ── Enrichment ──────────────────────────────────────────────────────────
-    enrich_result = await db.execute(
-        select(IPEnrichment).where(IPEnrichment.ip_address == ip)
-    )
+    enrich_result = await db.execute(select(IPEnrichment).where(IPEnrichment.ip_address == ip))
     enrich = enrich_result.scalar_one_or_none()
 
     # ── Sessions ────────────────────────────────────────────────────────────
     sessions_result = await db.execute(
-        select(Session)
-        .where(Session.src_ip == ip)
-        .order_by(Session.start_time.desc())
-        .limit(50)
+        select(Session).where(Session.src_ip == ip).order_by(Session.start_time.desc()).limit(50)
     )
     sessions = sessions_result.scalars().all()
 
     # ── Recent events ────────────────────────────────────────────────────────
     events_result = await db.execute(
-        select(Event)
-        .where(Event.src_ip == ip)
-        .order_by(Event.timestamp.desc())
-        .limit(100)
+        select(Event).where(Event.src_ip == ip).order_by(Event.timestamp.desc()).limit(100)
     )
     events = events_result.scalars().all()
 
     # ── Aggregate stats ──────────────────────────────────────────────────────
     total_sessions = await db.scalar(select(func.count(Session.id)).where(Session.src_ip == ip)) or 0
-    total_events   = await db.scalar(
-        select(func.count(Event.id)).where(Event.src_ip == ip)
-    ) or 0
-    first_seen_row = await db.execute(
-        select(func.min(Session.start_time)).where(Session.src_ip == ip)
-    )
+    total_events = await db.scalar(select(func.count(Event.id)).where(Event.src_ip == ip)) or 0
+    first_seen_row = await db.execute(select(func.min(Session.start_time)).where(Session.src_ip == ip))
     first_seen = first_seen_row.scalar_one_or_none()
-    last_seen_row = await db.execute(
-        select(func.max(Session.start_time)).where(Session.src_ip == ip)
-    )
+    last_seen_row = await db.execute(select(func.max(Session.start_time)).where(Session.src_ip == ip))
     last_seen = last_seen_row.scalar_one_or_none()
 
     # Attack type distribution
@@ -64,8 +51,7 @@ async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
         .group_by(Session.attack_type)
         .order_by(func.count(Session.id).desc())
     )
-    attack_dist = [{"attack_type": r.attack_type or "Unknown", "count": r.cnt}
-                   for r in atk_result.fetchall()]
+    attack_dist = [{"attack_type": r.attack_type or "Unknown", "count": r.cnt} for r in atk_result.fetchall()]
 
     # Max severity across all of this IP's sessions (not just the latest 50)
     severities = set(
@@ -76,9 +62,7 @@ async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="No activity recorded for this IP")
 
     alerts = (
-        await db.execute(
-            select(Alert).where(Alert.src_ip == ip).order_by(Alert.created_at.desc()).limit(50)
-        )
+        await db.execute(select(Alert).where(Alert.src_ip == ip).order_by(Alert.created_at.desc()).limit(50))
     ).scalars()
 
     # Credentials tried
@@ -97,9 +81,10 @@ async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
         .order_by(Event.timestamp.desc())
         .limit(30)
     )
-    commands = [{"command": r.command_input,
-                 "timestamp": r.timestamp.isoformat() + "Z" if r.timestamp else None}
-                for r in cmds_result.fetchall()]
+    commands = [
+        {"command": r.command_input, "timestamp": r.timestamp.isoformat() + "Z" if r.timestamp else None}
+        for r in cmds_result.fetchall()
+    ]
 
     # Downloads
     dl_result = await db.execute(
@@ -108,9 +93,10 @@ async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
         .order_by(Event.timestamp.desc())
         .limit(20)
     )
-    downloads = [{"url": r.download_url,
-                  "timestamp": r.timestamp.isoformat() + "Z" if r.timestamp else None}
-                 for r in dl_result.fetchall()]
+    downloads = [
+        {"url": r.download_url, "timestamp": r.timestamp.isoformat() + "Z" if r.timestamp else None}
+        for r in dl_result.fetchall()
+    ]
 
     return {
         "ip": ip,

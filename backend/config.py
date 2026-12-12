@@ -98,8 +98,7 @@ def insecure_settings(s: Settings) -> list[str]:
     problems: list[str] = []
     if s.secret_key in _KNOWN_WEAK_SECRETS or len(s.secret_key) < MIN_SECRET_KEY_LENGTH:
         problems.append(
-            f"SECRET_KEY is missing, a known default, or shorter than "
-            f"{MIN_SECRET_KEY_LENGTH} characters"
+            f"SECRET_KEY is missing, a known default, or shorter than {MIN_SECRET_KEY_LENGTH} characters"
         )
     if s.sensor_api_key and (
         s.sensor_api_key in _KNOWN_WEAK_SECRETS or len(s.sensor_api_key) < MIN_SENSOR_KEY_LENGTH
@@ -112,9 +111,7 @@ def insecure_settings(s: Settings) -> list[str]:
         s.admin_initial_password in _KNOWN_WEAK_SECRETS
         or len(s.admin_initial_password) < MIN_ADMIN_PASSWORD_LENGTH
     ):
-        problems.append(
-            f"ADMIN_INITIAL_PASSWORD must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters"
-        )
+        problems.append(f"ADMIN_INITIAL_PASSWORD must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters")
     if "*" in s.cors_origin_list:
         problems.append("CORS_ORIGINS must list explicit origins, not '*'")
     return problems

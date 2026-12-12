@@ -98,9 +98,7 @@ class RedactingRoute(APIRoute):
                 and isinstance(response, JSONResponse)
             ):
                 data = redact_for_viewer(json.loads(response.body))
-                headers = {
-                    k: v for k, v in response.headers.items() if k.lower() != "content-length"
-                }
+                headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
                 return JSONResponse(data, status_code=response.status_code, headers=headers)
             return response
 

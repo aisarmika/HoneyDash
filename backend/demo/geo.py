@@ -12,8 +12,7 @@ import hashlib
 import ipaddress
 
 DEMO_NETWORKS = tuple(
-    ipaddress.ip_network(n)
-    for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
+    ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
 )
 
 # country, ISO code, city, region, lat, lng

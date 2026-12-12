@@ -113,9 +113,7 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
-    if request.url.path.startswith(("/api/", "/auth/")) and not request.url.path.startswith(
-        "/api/docs"
-    ):
+    if request.url.path.startswith(("/api/", "/auth/")) and not request.url.path.startswith("/api/docs"):
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
     return response
@@ -147,7 +145,9 @@ app.include_router(alert_rules.router, prefix="/api/alert-rules", tags=["alert-r
 app.include_router(system.router, prefix="/api/system", tags=["system"], dependencies=analyst)
 
 # Admins only
-app.include_router(notifications.router, prefix="/api/notifications", tags=["notifications"], dependencies=admin)
+app.include_router(
+    notifications.router, prefix="/api/notifications", tags=["notifications"], dependencies=admin
+)
 app.include_router(retention.router, prefix="/api/retention", tags=["retention"], dependencies=admin)
 app.include_router(upload.router, prefix="/api/upload", tags=["upload"], dependencies=admin)
 

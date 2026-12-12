@@ -34,9 +34,7 @@ async def run_purge() -> dict:
         sessions_cutoff = now - timedelta(days=max(cfg.sessions_days, cfg.events_days))
         enrichment_cutoff = now - timedelta(days=cfg.enrichment_days)
 
-        deleted_events = (
-            await db.execute(delete(Event).where(Event.timestamp < events_cutoff))
-        ).rowcount
+        deleted_events = (await db.execute(delete(Event).where(Event.timestamp < events_cutoff))).rowcount
         deleted_sessions = (
             await db.execute(delete(Session).where(Session.start_time < sessions_cutoff))
         ).rowcount

@@ -1,7 +1,7 @@
 """Dashboard aggregates. Viewer responses are redacted by RedactingRoute."""
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from fastapi import Depends, Query
 from sqlalchemy import func, select, text
@@ -17,13 +17,12 @@ router = data_router()
 
 # Highest severity in a group (plain MAX() would compare the strings alphabetically).
 _MAX_SEVERITY = (
-    "(ARRAY['low','medium','high'])"
-    "[MAX(CASE {col} WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)]"
+    "(ARRAY['low','medium','high'])[MAX(CASE {col} WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)]"
 )
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
@@ -39,9 +38,7 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
         unique_q = unique_q.where(Event.sensor == sensor)
     unique = await db.scalar(unique_q)
 
-    high_sev_q = select(func.count(Event.id)).where(
-        Event.timestamp >= cutoff, Event.severity == "high"
-    )
+    high_sev_q = select(func.count(Event.id)).where(Event.timestamp >= cutoff, Event.severity == "high")
     if sensor:
         high_sev_q = high_sev_q.where(Event.sensor == sensor)
     high_sev = await db.scalar(high_sev_q)
@@ -56,16 +53,12 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
         total_sessions_q = total_sessions_q.where(Session.sensor == sensor)
     total_sessions = await db.scalar(total_sessions_q)
 
-    commands_q = select(func.coalesce(func.sum(Session.commands_run), 0)).where(
-        Session.start_time >= cutoff
-    )
+    commands_q = select(func.coalesce(func.sum(Session.commands_run), 0)).where(Session.start_time >= cutoff)
     if sensor:
         commands_q = commands_q.where(Session.sensor == sensor)
     commands_24h = await db.scalar(commands_q)
 
-    files_q = select(func.coalesce(func.sum(Session.files_downloaded), 0)).where(
-        Session.start_time >= cutoff
-    )
+    files_q = select(func.coalesce(func.sum(Session.files_downloaded), 0)).where(Session.start_time >= cutoff)
     if sensor:
         files_q = files_q.where(Session.sensor == sensor)
     files_24h = await db.scalar(files_q)
@@ -80,15 +73,14 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
     countries_24h = await db.scalar(countries_q)
 
     login_q = select(func.count(Session.id)).where(
-        Session.start_time >= cutoff, Session.login_success == True  # noqa: E712
+        Session.start_time >= cutoff,
+        Session.login_success == True,  # noqa: E712
     )
     if sensor:
         login_q = login_q.where(Session.sensor == sensor)
     login_successes = await db.scalar(login_q)
 
-    brute_q = select(func.count(Session.id)).where(
-        Session.start_time >= cutoff, Session.login_attempts > 5
-    )
+    brute_q = select(func.count(Session.id)).where(Session.start_time >= cutoff, Session.login_attempts > 5)
     if sensor:
         brute_q = brute_q.where(Session.sensor == sensor)
     brute_force = await db.scalar(brute_q)
@@ -119,7 +111,7 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
         "brute_force_24h": brute_force or 0,
         "active_sessions": active_sessions or 0,
         "ml_anomalies": ml_anomalies or 0,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -558,7 +550,7 @@ async def get_sensors(
 
     # Protocol labels for each known sensor type
     sensor_protocols = {
-        "cowrie-01":  "SSH • Telnet",
+        "cowrie-01": "SSH • Telnet",
         "dionaea-01": "HTTP • SMB • FTP • MySQL • MSSQL • SIP",
     }
 
@@ -624,9 +616,7 @@ async def get_ml_stats(
         anomaly_count = await db.scalar(anomaly_q) or 0
         anomaly_rate = round(anomaly_count / max(total, 1) * 100, 1)
 
-        top_result = await db.execute(
-            top_q.order_by(Session.anomaly_score.asc()).limit(10)
-        )
+        top_result = await db.execute(top_q.order_by(Session.anomaly_score.asc()).limit(10))
         top_anomalies = [
             {
                 "session_id": r.session_id,
@@ -677,7 +667,7 @@ async def unique_attackers(
         rows = result.fetchall()
         return {
             "labels": [str(r.day) for r in rows],
-            "data":   [r.cnt for r in rows],
+            "data": [r.cnt for r in rows],
         }
     except Exception:
         logger.exception("Dashboard query failed")
@@ -706,8 +696,8 @@ async def login_breakdown(
         result = await db.execute(sql, {"sensor": sensor})
         rows = result.fetchall()
         return {
-            "labels":    [str(r.day) for r in rows],
-            "attempts":  [r.attempts  for r in rows],
+            "labels": [str(r.day) for r in rows],
+            "attempts": [r.attempts for r in rows],
             "successes": [r.successes for r in rows],
         }
     except Exception:
@@ -733,7 +723,8 @@ async def get_cowrie_deep(
         """
         params = {"sensor": sensor}
 
-        command_result = await db.execute(text(f"""
+        command_result = await db.execute(
+            text(f"""
             SELECT command_input AS command, COUNT(*)::int AS count
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '30 days'
@@ -744,10 +735,13 @@ async def get_cowrie_deep(
             GROUP BY command_input
             ORDER BY count DESC
             LIMIT 10
-        """), params)
+        """),
+            params,
+        )
         command_rows = command_result.fetchall()
 
-        duration_result = await db.execute(text(f"""
+        duration_result = await db.execute(
+            text(f"""
             SELECT
               SUM(CASE WHEN COALESCE(duration_secs, 0) < 60 THEN 1 ELSE 0 END)::int AS lt_1m,
               SUM(CASE WHEN COALESCE(duration_secs, 0) >= 60 AND COALESCE(duration_secs, 0) < 300 THEN 1 ELSE 0 END)::int AS m_1_5,
@@ -761,10 +755,13 @@ async def get_cowrie_deep(
                 OR sensor = 'cowrie-01'
                 OR LOWER(COALESCE(protocol, '')) IN ('ssh', 'telnet')
               )
-        """), params)
+        """),
+            params,
+        )
         duration_row = duration_result.fetchone()
 
-        login_result = await db.execute(text(f"""
+        login_result = await db.execute(
+            text(f"""
             SELECT
               COALESCE(SUM(login_attempts), 0)::int AS attempts,
               SUM(CASE WHEN login_success THEN 1 ELSE 0 END)::int AS successes,
@@ -779,10 +776,13 @@ async def get_cowrie_deep(
                 OR sensor = 'cowrie-01'
                 OR LOWER(COALESCE(protocol, '')) IN ('ssh', 'telnet')
               )
-        """), params)
+        """),
+            params,
+        )
         login_row = login_result.fetchone()
 
-        intensity_result = await db.execute(text(f"""
+        intensity_result = await db.execute(
+            text(f"""
             SELECT
               SUM(CASE WHEN login_attempts BETWEEN 1 AND 5 THEN 1 ELSE 0 END)::int AS low,
               SUM(CASE WHEN login_attempts BETWEEN 6 AND 20 THEN 1 ELSE 0 END)::int AS medium,
@@ -796,10 +796,13 @@ async def get_cowrie_deep(
                 OR sensor = 'cowrie-01'
                 OR LOWER(COALESCE(protocol, '')) IN ('ssh', 'telnet')
               )
-        """), params)
+        """),
+            params,
+        )
         intensity_row = intensity_result.fetchone()
 
-        hourly_result = await db.execute(text("""
+        hourly_result = await db.execute(
+            text("""
             SELECT EXTRACT(HOUR FROM timestamp)::int AS hour, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -812,7 +815,9 @@ async def get_cowrie_deep(
               )
             GROUP BY hour
             ORDER BY hour
-        """), params)
+        """),
+            params,
+        )
         hourly_slots = [0] * 24
         for row in hourly_result.fetchall():
             hourly_slots[int(row.hour)] = int(row.cnt or 0)
@@ -821,10 +826,7 @@ async def get_cowrie_deep(
         successes = int(login_row.successes or 0) if login_row else 0
         failures = max(attempts - successes, 0)
         return {
-            "commands": [
-                {"command": r.command, "count": int(r.count or 0)}
-                for r in command_rows
-            ],
+            "commands": [{"command": r.command, "count": int(r.count or 0)} for r in command_rows],
             "duration": {
                 "labels": ["<1m", "1-5m", "5-15m", "15m+"],
                 "data": [
@@ -832,7 +834,9 @@ async def get_cowrie_deep(
                     int(duration_row.m_1_5 or 0),
                     int(duration_row.m_5_15 or 0),
                     int(duration_row.gt_15m or 0),
-                ] if duration_row else [0, 0, 0, 0],
+                ]
+                if duration_row
+                else [0, 0, 0, 0],
             },
             "login": {
                 "attempts": attempts,
@@ -850,7 +854,9 @@ async def get_cowrie_deep(
                     int(intensity_row.medium or 0),
                     int(intensity_row.high or 0),
                     int(intensity_row.extreme or 0),
-                ] if intensity_row else [0, 0, 0, 0],
+                ]
+                if intensity_row
+                else [0, 0, 0, 0],
             },
             "hourly": {"labels": [f"{h:02d}:00" for h in range(24)], "data": hourly_slots},
         }
@@ -859,7 +865,15 @@ async def get_cowrie_deep(
         return {
             "commands": [],
             "duration": {"labels": ["<1m", "1-5m", "5-15m", "15m+"], "data": [0, 0, 0, 0]},
-            "login": {"attempts": 0, "successes": 0, "failures": 0, "success_rate": 0, "avg_attempts": 0, "command_sessions": 0, "total_sessions": 0},
+            "login": {
+                "attempts": 0,
+                "successes": 0,
+                "failures": 0,
+                "success_rate": 0,
+                "avg_attempts": 0,
+                "command_sessions": 0,
+                "total_sessions": 0,
+            },
             "intensity": {"labels": ["1-5", "6-20", "21-100", "100+"], "data": [0, 0, 0, 0]},
             "hourly": {"labels": [f"{h:02d}:00" for h in range(24)], "data": [0] * 24},
         }
@@ -872,6 +886,7 @@ async def get_dionaea_deep(
 ):
     """Deep Dionaea/malware stats for the expanded dashboard tab."""
     from ..models import MalwareSample
+
     try:
         sensor_where = "AND (:sensor = '' OR sensor = :sensor)"
         sensor_params = {"sensor": sensor}
@@ -882,35 +897,42 @@ async def get_dionaea_deep(
         uips_q = select(func.count(func.distinct(MalwareSample.src_ip)))
         vtdet_q = select(func.count(MalwareSample.id)).where(MalwareSample.vt_detections > 0)
         if sensor:
-            total_q  = total_q.where(MalwareSample.sensor == sensor)
+            total_q = total_q.where(MalwareSample.sensor == sensor)
             ufiles_q = ufiles_q.where(MalwareSample.sensor == sensor)
-            uips_q   = uips_q.where(MalwareSample.sensor == sensor)
-            vtdet_q  = vtdet_q.where(MalwareSample.sensor == sensor)
-        total       = await db.scalar(total_q) or 0
+            uips_q = uips_q.where(MalwareSample.sensor == sensor)
+            vtdet_q = vtdet_q.where(MalwareSample.sensor == sensor)
+        total = await db.scalar(total_q) or 0
         unique_files = await db.scalar(ufiles_q) or 0
-        unique_ips   = await db.scalar(uips_q) or 0
-        vt_detected  = await db.scalar(vtdet_q) or 0
+        unique_ips = await db.scalar(uips_q) or 0
+        vt_detected = await db.scalar(vtdet_q) or 0
 
         # Timeline: captures per day for last 14 days
-        timeline_result = await db.execute(text(f"""
+        timeline_result = await db.execute(
+            text(f"""
             SELECT DATE(first_seen) AS day, COUNT(*) AS cnt
             FROM malware_samples
             WHERE first_seen >= NOW() - INTERVAL '14 days'
               {sensor_where}
             GROUP BY day ORDER BY day
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         timeline_rows = timeline_result.fetchall()
 
         # Protocol breakdown
-        proto_result = await db.execute(text(f"""
+        proto_result = await db.execute(
+            text(f"""
             SELECT COALESCE(protocol, 'unknown') AS proto, COUNT(*) AS cnt
             FROM malware_samples
             WHERE 1=1 {sensor_where}
             GROUP BY proto ORDER BY cnt DESC
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         proto_rows = proto_result.fetchall()
 
-        service_result = await db.execute(text("""
+        service_result = await db.execute(
+            text("""
             SELECT UPPER(COALESCE(protocol, 'unknown')) AS service, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -924,20 +946,26 @@ async def get_dionaea_deep(
             GROUP BY service
             ORDER BY cnt DESC
             LIMIT 8
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         service_rows = service_result.fetchall()
 
-        file_type_result = await db.execute(text(f"""
+        file_type_result = await db.execute(
+            text(f"""
             SELECT COALESCE(file_type, 'Unknown') AS file_type, COUNT(*)::int AS cnt
             FROM malware_samples
             WHERE 1=1 {sensor_where}
             GROUP BY file_type
             ORDER BY cnt DESC
             LIMIT 8
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         file_type_rows = file_type_result.fetchall()
 
-        top_source_result = await db.execute(text("""
+        top_source_result = await db.execute(
+            text("""
             SELECT src_ip,
                    UPPER(COALESCE(protocol, 'unknown')) AS protocol,
                    COUNT(*)::int AS hits
@@ -954,10 +982,13 @@ async def get_dionaea_deep(
             GROUP BY src_ip, protocol
             ORDER BY hits DESC
             LIMIT 10
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         top_source_rows = top_source_result.fetchall()
 
-        port_result = await db.execute(text("""
+        port_result = await db.execute(
+            text("""
             SELECT COALESCE(dst_port, 0)::int AS port, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -971,10 +1002,13 @@ async def get_dionaea_deep(
             GROUP BY port
             ORDER BY cnt DESC
             LIMIT 8
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         port_rows = port_result.fetchall()
 
-        hourly_result = await db.execute(text("""
+        hourly_result = await db.execute(
+            text("""
             SELECT EXTRACT(HOUR FROM timestamp)::int AS hour, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -987,22 +1021,28 @@ async def get_dionaea_deep(
               )
             GROUP BY hour
             ORDER BY hour
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         hourly_slots = [0] * 24
         for row in hourly_result.fetchall():
             hourly_slots[int(row.hour)] = int(row.cnt or 0)
 
         # Top malware families from VT
-        family_result = await db.execute(text(f"""
+        family_result = await db.execute(
+            text(f"""
             SELECT COALESCE(vt_family, 'Unknown') AS family, COUNT(*) AS cnt
             FROM malware_samples WHERE vt_family IS NOT NULL
               {sensor_where}
             GROUP BY vt_family ORDER BY cnt DESC LIMIT 8
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         family_rows = family_result.fetchall()
 
         # VT detection rate buckets: clean (0), low (1-5), medium (6-20), high (>20)
-        vt_result = await db.execute(text(f"""
+        vt_result = await db.execute(
+            text(f"""
             SELECT
               SUM(CASE WHEN vt_detections = 0 THEN 1 ELSE 0 END) AS clean,
               SUM(CASE WHEN vt_detections BETWEEN 1 AND 5 THEN 1 ELSE 0 END) AS low_det,
@@ -1010,7 +1050,9 @@ async def get_dionaea_deep(
               SUM(CASE WHEN vt_detections > 20 THEN 1 ELSE 0 END) AS high_det
             FROM malware_samples WHERE vt_detections IS NOT NULL
               {sensor_where}
-        """), sensor_params)
+        """),
+            sensor_params,
+        )
         vt_row = vt_result.fetchone()
 
         # Recent 15 samples with VT info
@@ -1054,9 +1096,13 @@ async def get_dionaea_deep(
             "vt_buckets": {
                 "labels": ["Clean (0)", "Low (1-5)", "Medium (6-20)", "High (>20)"],
                 "data": [
-                    int(vt_row.clean or 0), int(vt_row.low_det or 0),
-                    int(vt_row.medium_det or 0), int(vt_row.high_det or 0)
-                ] if vt_row else [0, 0, 0, 0],
+                    int(vt_row.clean or 0),
+                    int(vt_row.low_det or 0),
+                    int(vt_row.medium_det or 0),
+                    int(vt_row.high_det or 0),
+                ]
+                if vt_row
+                else [0, 0, 0, 0],
             },
             "samples": [
                 {
@@ -1081,12 +1127,23 @@ async def get_dionaea_deep(
         }
     except Exception:
         logger.exception("Dashboard query failed")
-        return {"total": 0, "unique_files": 0, "unique_ips": 0, "vt_detected": 0, "vt_rate": 0,
-                "timeline": {"labels": [], "data": []}, "protocol": {"labels": [], "data": []},
-                "service": {"labels": [], "data": []}, "file_types": {"labels": [], "data": []},
-                "ports": {"labels": [], "data": []}, "hourly": {"labels": [], "data": []},
-                "families": {"labels": [], "data": []}, "vt_buckets": {"labels": [], "data": []},
-                "samples": [], "top_sources": []}
+        return {
+            "total": 0,
+            "unique_files": 0,
+            "unique_ips": 0,
+            "vt_detected": 0,
+            "vt_rate": 0,
+            "timeline": {"labels": [], "data": []},
+            "protocol": {"labels": [], "data": []},
+            "service": {"labels": [], "data": []},
+            "file_types": {"labels": [], "data": []},
+            "ports": {"labels": [], "data": []},
+            "hourly": {"labels": [], "data": []},
+            "families": {"labels": [], "data": []},
+            "vt_buckets": {"labels": [], "data": []},
+            "samples": [],
+            "top_sources": [],
+        }
 
 
 @router.get("/top-isps")
@@ -1097,7 +1154,8 @@ async def get_top_isps(
     """Top 10 ISPs/organisations by attack count (7 day window)."""
     try:
         sensor_clause = "AND (:sensor = '' OR e.sensor = :sensor)"
-        result = await db.execute(text(f"""
+        result = await db.execute(
+            text(f"""
             SELECT ie.isp,
                    COUNT(DISTINCT e.src_ip) AS unique_ips,
                    COUNT(e.id) AS total_events,
@@ -1109,11 +1167,18 @@ async def get_top_isps(
               {sensor_clause}
             GROUP BY ie.isp
             ORDER BY total_events DESC LIMIT 10
-        """), {"sensor": sensor})
+        """),
+            {"sensor": sensor},
+        )
         rows = result.fetchall()
         return {
             "isps": [
-                {"isp": r.isp, "unique_ips": r.unique_ips, "total_events": r.total_events, "country": r.country or ""}
+                {
+                    "isp": r.isp,
+                    "unique_ips": r.unique_ips,
+                    "total_events": r.total_events,
+                    "country": r.country or "",
+                }
                 for r in rows
             ]
         }
@@ -1130,7 +1195,8 @@ async def get_geographic_intel(
     """Country-level attack intelligence for the geographic intelligence card."""
     try:
         sensor_clause = "AND e.sensor = :sensor" if sensor else ""
-        result = await db.execute(text(f"""
+        result = await db.execute(
+            text(f"""
             WITH country_events AS (
               SELECT
                 COALESCE(ie.country, 'Unknown') AS country,
@@ -1175,7 +1241,9 @@ async def get_geographic_intel(
             LEFT JOIN protocol_rank pr ON pr.country = ct.country AND pr.rn = 1
             ORDER BY ct.events DESC
             LIMIT 10
-        """), {"sensor": sensor})
+        """),
+            {"sensor": sensor},
+        )
         rows = result.fetchall()
         countries = [
             {
@@ -1210,7 +1278,8 @@ async def get_remote_deep(
         target_sensor = sensor or "remote"
         params = {"sensor": target_sensor}
 
-        stats_result = await db.execute(text("""
+        stats_result = await db.execute(
+            text("""
             SELECT
               COUNT(*)::int AS events_24h,
               COUNT(DISTINCT src_ip)::int AS unique_ips,
@@ -1220,10 +1289,13 @@ async def get_remote_deep(
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
               AND sensor = :sensor
-        """), params)
+        """),
+            params,
+        )
         stats = stats_result.fetchone()
 
-        event_type_result = await db.execute(text("""
+        event_type_result = await db.execute(
+            text("""
             SELECT COALESCE(attack_type, event_id, 'Unknown') AS label, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -1231,10 +1303,13 @@ async def get_remote_deep(
             GROUP BY label
             ORDER BY cnt DESC
             LIMIT 8
-        """), params)
+        """),
+            params,
+        )
         event_type_rows = event_type_result.fetchall()
 
-        port_result = await db.execute(text("""
+        port_result = await db.execute(
+            text("""
             SELECT COALESCE(dst_port, 0)::int AS port, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
@@ -1242,10 +1317,13 @@ async def get_remote_deep(
             GROUP BY port
             ORDER BY cnt DESC
             LIMIT 8
-        """), params)
+        """),
+            params,
+        )
         port_rows = port_result.fetchall()
 
-        source_result = await db.execute(text("""
+        source_result = await db.execute(
+            text("""
             SELECT e.src_ip,
                    COALESCE(MAX(ie.country), 'Unknown') AS country,
                    UPPER(COALESCE(MAX(e.protocol), 'unknown')) AS protocol,
@@ -1258,10 +1336,13 @@ async def get_remote_deep(
             GROUP BY e.src_ip
             ORDER BY hits DESC
             LIMIT 10
-        """), params)
+        """),
+            params,
+        )
         source_rows = source_result.fetchall()
 
-        credential_result = await db.execute(text("""
+        credential_result = await db.execute(
+            text("""
             SELECT COALESCE(username, '—') AS username,
                    COALESCE(password, '—') AS password,
                    COUNT(*)::int AS attempts
@@ -1272,28 +1353,36 @@ async def get_remote_deep(
             GROUP BY username, password
             ORDER BY attempts DESC
             LIMIT 8
-        """), params)
+        """),
+            params,
+        )
         credential_rows = credential_result.fetchall()
 
-        hourly_result = await db.execute(text("""
+        hourly_result = await db.execute(
+            text("""
             SELECT EXTRACT(HOUR FROM timestamp)::int AS hour, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
               AND sensor = :sensor
             GROUP BY hour
             ORDER BY hour
-        """), params)
+        """),
+            params,
+        )
         hourly_slots = [0] * 24
         for row in hourly_result.fetchall():
             hourly_slots[int(row.hour)] = int(row.cnt or 0)
 
-        severity_result = await db.execute(text("""
+        severity_result = await db.execute(
+            text("""
             SELECT COALESCE(severity, 'low') AS severity, COUNT(*)::int AS cnt
             FROM events
             WHERE timestamp >= NOW() - INTERVAL '24 hours'
               AND sensor = :sensor
             GROUP BY severity
-        """), params)
+        """),
+            params,
+        )
         severity_counts = {"high": 0, "medium": 0, "low": 0}
         for row in severity_result.fetchall():
             if row.severity in severity_counts:
@@ -1358,7 +1447,8 @@ async def get_repeat_attackers(
     """IPs that attacked on multiple different calendar days (persistent threats)."""
     try:
         sensor_clause = "AND e.sensor = :sensor" if sensor else ""
-        result = await db.execute(text(f"""
+        result = await db.execute(
+            text(f"""
             SELECT e.src_ip,
                    COUNT(DISTINCT DATE(e.timestamp)) AS days_active,
                    COUNT(e.id) AS total_events,
@@ -1374,7 +1464,9 @@ async def get_repeat_attackers(
             HAVING COUNT(DISTINCT DATE(e.timestamp)) >= 2
             ORDER BY days_active DESC, total_events DESC
             LIMIT 15
-        """), {"sensor": sensor})
+        """),
+            {"sensor": sensor},
+        )
         rows = result.fetchall()
         return {
             "attackers": [
@@ -1408,7 +1500,8 @@ async def get_credential_analysis(
         params = {"cutoff": cutoff, "sensor": sensor}
 
         # Top 15 username+password combos
-        combo_result = await db.execute(text(f"""
+        combo_result = await db.execute(
+            text(f"""
             SELECT username, password, COUNT(*) AS cnt
             FROM events
             WHERE username IS NOT NULL AND password IS NOT NULL
@@ -1417,11 +1510,14 @@ async def get_credential_analysis(
               {sensor_clause}
             GROUP BY username, password
             ORDER BY cnt DESC LIMIT 15
-        """), params)
+        """),
+            params,
+        )
         combos = combo_result.fetchall()
 
         # Password length distribution (buckets: 1-4, 5-8, 9-12, 13+)
-        length_result = await db.execute(text(f"""
+        length_result = await db.execute(
+            text(f"""
             SELECT
               SUM(CASE WHEN LENGTH(password) <= 4 THEN 1 ELSE 0 END) AS len_1_4,
               SUM(CASE WHEN LENGTH(password) BETWEEN 5 AND 8 THEN 1 ELSE 0 END) AS len_5_8,
@@ -1431,11 +1527,14 @@ async def get_credential_analysis(
             WHERE password IS NOT NULL AND password != ''
               AND timestamp >= :cutoff
               {sensor_clause}
-        """), params)
+        """),
+            params,
+        )
         len_row = length_result.fetchone()
 
         # Password type categories
-        cat_result = await db.execute(text(f"""
+        cat_result = await db.execute(
+            text(f"""
             SELECT
               SUM(CASE WHEN password ~ '^[0-9]+$' THEN 1 ELSE 0 END) AS numeric_only,
               SUM(CASE WHEN password ~ '^[a-zA-Z]+$' THEN 1 ELSE 0 END) AS alpha_only,
@@ -1445,35 +1544,56 @@ async def get_credential_analysis(
             WHERE password IS NOT NULL AND password != ''
               AND timestamp >= :cutoff
               {sensor_clause}
-        """), params)
+        """),
+            params,
+        )
         cat_row = cat_result.fetchone()
 
         # Top 10 usernames
-        user_result = await db.execute(text(f"""
+        user_result = await db.execute(
+            text(f"""
             SELECT username, COUNT(*) AS cnt
             FROM events
             WHERE username IS NOT NULL AND username != ''
               AND timestamp >= :cutoff
               {sensor_clause}
             GROUP BY username ORDER BY cnt DESC LIMIT 10
-        """), params)
+        """),
+            params,
+        )
         users = user_result.fetchall()
 
         return {
             "top_combos": [{"user": r.username, "pass": r.password, "count": r.cnt} for r in combos],
             "password_lengths": {
                 "labels": ["1-4 chars", "5-8 chars", "9-12 chars", "13+ chars"],
-                "data": [int(len_row.len_1_4 or 0), int(len_row.len_5_8 or 0),
-                         int(len_row.len_9_12 or 0), int(len_row.len_13plus or 0)] if len_row else [0,0,0,0],
+                "data": [
+                    int(len_row.len_1_4 or 0),
+                    int(len_row.len_5_8 or 0),
+                    int(len_row.len_9_12 or 0),
+                    int(len_row.len_13plus or 0),
+                ]
+                if len_row
+                else [0, 0, 0, 0],
             },
             "password_types": {
                 "labels": ["Numeric only", "Alpha only", "Alphanumeric", "Has special chars"],
-                "data": [int(cat_row.numeric_only or 0), int(cat_row.alpha_only or 0),
-                         int(cat_row.alphanumeric or 0), int(cat_row.has_special or 0)] if cat_row else [0,0,0,0],
+                "data": [
+                    int(cat_row.numeric_only or 0),
+                    int(cat_row.alpha_only or 0),
+                    int(cat_row.alphanumeric or 0),
+                    int(cat_row.has_special or 0),
+                ]
+                if cat_row
+                else [0, 0, 0, 0],
             },
             "top_usernames": [{"username": r.username, "count": r.cnt} for r in users],
         }
     except Exception:
         logger.exception("Dashboard query failed")
-        return {"top_combos": [], "password_lengths": {"labels": [], "data": []},
-                "password_types": {"labels": [], "data": []}, "top_usernames": []}
+        return {
+            "top_combos": [],
+            "password_lengths": {"labels": [], "data": []},
+            "password_types": {"labels": [], "data": []},
+            "top_usernames": [],
+        }

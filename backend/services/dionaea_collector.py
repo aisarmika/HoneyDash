@@ -105,9 +105,7 @@ def _sha256_of_binary(md5: str | None) -> tuple[str | None, int | None]:
         return None, None
 
 
-async def poll_once(
-    db_path: str, sensor: str, last_conn: int, last_dl: int
-) -> tuple[int, int, int, bool]:
+async def poll_once(db_path: str, sensor: str, last_conn: int, last_dl: int) -> tuple[int, int, int, bool]:
     """Process one batch of new rows.
 
     Returns (last_conn, last_dl, events_stored, more_rows_pending).
@@ -170,9 +168,7 @@ async def start_dionaea_collector() -> None:
             more = True
             while more:
                 prev = (last_conn, last_dl)
-                last_conn, last_dl, stored, more = await poll_once(
-                    db_path, sensor, last_conn, last_dl
-                )
+                last_conn, last_dl, stored, more = await poll_once(db_path, sensor, last_conn, last_dl)
                 if (last_conn, last_dl) != prev:
                     await collector_state.save(
                         STATE_NAME,

@@ -49,9 +49,7 @@ class IngestEvent(BaseModel):
 def _check_key(x_sensor_key: str | None) -> None:
     if not settings.ingest_enabled:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Ingest is disabled")
-    if not x_sensor_key or not hmac.compare_digest(
-        x_sensor_key.encode(), settings.sensor_api_key.encode()
-    ):
+    if not x_sensor_key or not hmac.compare_digest(x_sensor_key.encode(), settings.sensor_api_key.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing X-Sensor-Key header")
 
 

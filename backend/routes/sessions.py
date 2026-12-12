@@ -77,9 +77,7 @@ async def list_sessions(
     analyst = has_role(user, "analyst")
     if src_ip and not analyst:
         raise HTTPException(status_code=403, detail="Filtering by IP requires the analyst role")
-    query = select(Session, IPEnrichment).outerjoin(
-        IPEnrichment, IPEnrichment.ip_address == Session.src_ip
-    )
+    query = select(Session, IPEnrichment).outerjoin(IPEnrichment, IPEnrichment.ip_address == Session.src_ip)
     filters = []
     if severity:
         filters.append(func.lower(Session.severity) == severity.lower())
@@ -146,9 +144,7 @@ async def get_session(
     sess, enrich = row
 
     events_result = await db.execute(
-        select(Event)
-        .where(Event.session_id == session_id)
-        .order_by(Event.timestamp)
+        select(Event).where(Event.session_id == session_id).order_by(Event.timestamp)
     )
     events = events_result.scalars().all()
 

@@ -43,9 +43,8 @@ async def store_event(
     ``live`` controls notifications/WebSocket pushes; bulk loaders can pass
     ``evaluate_rules=False`` and call ``alerting.evaluate`` once per session.
     """
-    async with AsyncSessionLocal() as db:
-        async with db.begin():
-            event_db_id = await _store(db, ev)
+    async with AsyncSessionLocal() as db, db.begin():
+        event_db_id = await _store(db, ev)
 
     if event_db_id is not None:
         if evaluate_rules:
@@ -80,9 +79,7 @@ async def _store(db: AsyncSession, ev: n.NormalizedEvent) -> int | None:
         .on_conflict_do_nothing(index_elements=["session_id"])
     )
     sess = (
-        await db.execute(
-            select(Session).where(Session.session_id == ev.session_id).with_for_update()
-        )
+        await db.execute(select(Session).where(Session.session_id == ev.session_id).with_for_update())
     ).scalar_one()
 
     if not ev.stored:  # session closed

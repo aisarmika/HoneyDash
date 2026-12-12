@@ -79,8 +79,7 @@ class GeoIPLookup:
             logger.info("GeoIP city database loaded: %s", self.city_path)
         else:
             logger.warning(
-                "GeoIP city database not found at %s; geolocation disabled "
-                "(see README: MaxMind GeoLite2)",
+                "GeoIP city database not found at %s; geolocation disabled (see README: MaxMind GeoLite2)",
                 self.city_path,
             )
 
