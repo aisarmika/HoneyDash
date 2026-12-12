@@ -835,3 +835,23 @@ tr.ack-row        { opacity: .55; }
   *::before,
   *::after                 { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ── HD.toast() notifications (js/common.js) ─────────────────────────── */
+.hd-toasts {
+  position: fixed; right: 18px; bottom: 18px; z-index: 3000;
+  display: flex; flex-direction: column; gap: 8px; max-width: 360px;
+}
+.hd-toasts .hd-toast {
+  background: var(--hd-surface2, #1c2128); color: var(--hd-text, #e6edf3);
+  border: 1px solid var(--hd-border2, #30363d); border-left: 4px solid var(--hd-blue2, #388bfd);
+  border-radius: 6px; padding: 10px 14px; font-size: 13px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.35); word-break: break-word;
+}
+.hd-toasts .hd-toast-success { border-left-color: var(--hd-green3, #3fb950); }
+.hd-toasts .hd-toast-error   { border-left-color: var(--hd-red3, #f85149); }
+.hd-toasts .hd-toast-warning { border-left-color: var(--hd-amber3, #d29922); }
+
+/* Sidebar user panel rendered by js/layout.js */
+.user-panel .info .hd-user-email { color: var(--hd-text) !important; font-size: 13px; }
+.user-panel .info [data-action] { color: var(--hd-text3) !important; }
+.user-panel .info [data-action]:hover { color: var(--hd-text) !important; }

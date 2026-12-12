@@ -3,12 +3,12 @@
 
 <head>
     <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="dist/img/honeydash-logo.svg">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>InterNetworks HoneyDash | Configuration</title>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700&display=fallback">
+    <link rel="stylesheet" href="vendor/fonts/source-sans-pro/fonts.css">
     <link rel="stylesheet" href="plugins/fontawesome-free/css/all.min.css">
     <link rel="stylesheet" href="dist/css/adminlte.min.css">
-    <link rel="stylesheet" href="dist/css/dark-theme.css">
     <link rel="stylesheet" href="enterprise.css">
     <style>
         .status-badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 4px; }
@@ -40,7 +40,7 @@
                 <a class="nav-link" data-widget="fullscreen" href="#" role="button"><i class="fas fa-expand-arrows-alt"></i></a>
             </li>
             <li class="nav-item">
-                <a class="nav-link" href="#" onclick="logout()"><i class="fas fa-sign-out-alt"></i></a>
+                <a class="nav-link" href="#" data-action="logout"><i class="fas fa-sign-out-alt"></i></a>
             </li>
         </ul>
     </nav>
@@ -53,7 +53,7 @@
         </a>
         <div class="sidebar">
             <div class="user-panel mt-3 pb-3 mb-3 d-flex">
-                <div class="image"><img src="dist/img/aisar.PNG" class="img-circle elevation-2" alt="User"></div>
+                <div class="image"><img src="dist/img/default-avatar.svg" class="img-circle elevation-2" alt="User"></div>
                 <div class="info dropdown">
                     <a href="#" class="d-block dropdown-toggle" data-toggle="dropdown">
                         <span id="sidebarUsername">Analyst</span>
@@ -67,7 +67,7 @@
                         <div class="dropdown-divider" style="border-color:#4a5568;margin:2px 0"></div>
                         <a class="dropdown-item" href="users.html" id="userMgmtLink" style="display:none;color:#e2e8f0"><i class="fas fa-users-cog mr-2 text-muted"></i>User Management</a>
                         <div class="dropdown-divider" style="border-color:#4a5568;margin:2px 0"></div>
-                        <a class="dropdown-item" href="#" onclick="logout()" style="color:#fc8181"><i class="fas fa-sign-out-alt mr-2"></i>Sign out</a>
+                        <a class="dropdown-item" href="#" data-action="logout" style="color:#fc8181"><i class="fas fa-sign-out-alt mr-2"></i>Sign out</a>
                     </div>
                 </div>
             </div>
@@ -123,214 +123,149 @@
             .cfg-divider { border-top:1px solid var(--hd-border); margin:14px 0; }
           </style>
 
-          <!-- ① Honeypot Connection -->
           <div class="cfg-section">
-            <div class="cfg-header open" onclick="toggleCfg(this)">
-              <div class="cfg-icon" style="background:rgba(56,139,253,0.15);color:var(--hd-blue2)"><i class="fas fa-plug"></i></div>
-              <div><div class="cfg-title">Honeypot Connection</div><div class="cfg-sub">Sensor type, host, port &amp; connection mode</div></div>
-              <span id="connBadge" class="cfg-tag" style="background:rgba(255,255,255,0.07);color:var(--hd-text3)">Not Tested</span>
+            <div class="cfg-header open" data-action="toggle-section">
+              <div class="cfg-icon" style="background:rgba(56,139,253,0.15);color:var(--hd-blue2)"><i class="fas fa-satellite-dish"></i></div>
+              <div><div class="cfg-title">Data sources</div><div class="cfg-sub">Honeypot collectors, remote ingest and enrichment, as the backend sees them right now</div></div>
+              <span id="sourcesBadge" class="cfg-tag" style="background:rgba(255,255,255,0.07);color:var(--hd-text3)">…</span>
               <i class="fas fa-chevron-down cfg-chevron"></i>
             </div>
             <div class="cfg-body open">
-              <div class="row">
-                <div class="col-md-4"><div class="form-group"><label>Honeypot Type</label>
-                  <select id="cfgType" class="form-control"><option value="cowrie">Cowrie (SSH/Telnet)</option><option value="dionaea">Dionaea (Services)</option><option value="glastopf">Glastopf (Web)</option><option value="conpot">Conpot (ICS/SCADA)</option></select>
-                </div></div>
-                <div class="col-md-4"><div class="form-group"><label>Connection Mode</label>
-                  <select id="cfgMode" class="form-control" onchange="toggleMode()"><option value="live">Live Connection</option><option value="upload">Log File Upload</option></select>
-                </div></div>
-                <div class="col-md-4"><div class="form-group"><label>Sensor Name</label>
-                  <input type="text" id="cfgSensor" class="form-control" placeholder="honeypot-01">
-                </div></div>
-              </div>
-              <div id="liveFields">
-                <div class="row">
-                  <div class="col-md-6"><div class="form-group"><label>Host / IP</label><input type="text" id="cfgHost" class="form-control" placeholder="192.168.1.100"></div></div>
-                  <div class="col-md-3"><div class="form-group"><label>Port</label><input type="number" id="cfgPort" class="form-control" value="2222"></div></div>
-                  <div class="col-md-3"><div class="form-group"><label>Protocol</label><select id="cfgProtocol" class="form-control"><option value="TCP">TCP</option><option value="UDP">UDP</option></select></div></div>
-                </div>
-                <div class="row"><div class="col-md-8"><div class="form-group"><label>Log File Path (on sensor)</label><input type="text" id="cfgLogPath" class="form-control" placeholder="/var/log/cowrie/cowrie.json"></div></div></div>
-              </div>
-              <div class="form-group"><label>Notes <small class="text-muted">(optional)</small></label><textarea id="cfgNotes" class="form-control" rows="2" placeholder="Deployment notes…"></textarea></div>
-              <div id="testResult" class="test-result-box"></div>
-              <div class="mt-2">
-                <button class="btn btn-sm btn-outline-success mr-2" onclick="testConnection()"><i class="fas fa-plug mr-1"></i>Test Connection</button>
-                <button class="btn btn-sm btn-primary" onclick="saveConnection()"><i class="fas fa-save mr-1"></i>Save</button>
-              </div>
+              <div class="row" id="collectorCards"><div class="col-12 text-muted">Loading…</div></div>
+              <div class="cfg-divider"></div>
+              <div class="row" id="pipelineCards"></div>
+              <p class="text-muted small mb-0 mt-2">
+                Collectors are configured on the server (<code>.env</code> / <code>docker-compose.yml</code>), never from the browser.
+                See <code>docs/ingest-api.md</code> and <code>sensor/README.md</code> for connecting a remote honeypot.
+              </p>
+              <button class="btn btn-sm btn-outline-secondary mt-2" data-action="reload-status"><i class="fas fa-sync-alt mr-1"></i>Refresh</button>
             </div>
           </div>
-
-          <!-- ② Import Log File -->
-          <div class="cfg-section">
-            <div class="cfg-header" onclick="toggleCfg(this)">
+          <div class="cfg-section" data-min-role="admin">
+            <div class="cfg-header" data-action="toggle-section">
               <div class="cfg-icon" style="background:rgba(57,211,187,0.12);color:var(--hd-teal3)"><i class="fas fa-file-import"></i></div>
-              <div><div class="cfg-title">Import Log File</div><div class="cfg-sub">Upload a Cowrie JSON log to ingest historical events</div></div>
-              <span class="cfg-tag" style="background:rgba(57,211,187,0.1);color:var(--hd-teal3)">Cowrie JSON · max 50 MB</span>
+              <div><div class="cfg-title">Import log file</div><div class="cfg-sub">Upload a Cowrie JSON log to ingest historical events (duplicates are skipped)</div></div>
+              <span class="cfg-tag" style="background:rgba(57,211,187,0.1);color:var(--hd-teal3)">admin</span>
               <i class="fas fa-chevron-down cfg-chevron"></i>
             </div>
             <div class="cfg-body">
               <div class="row align-items-end">
-                <div class="col-md-8"><div class="form-group mb-0"><label>Select Log File</label>
+                <div class="col-md-8"><div class="form-group mb-0"><label for="logFile">Log file</label>
                   <div class="input-group"><div class="custom-file">
-                    <input type="file" class="custom-file-input" id="logFile" accept=".json,.log,.txt" onchange="document.getElementById('logFileName').textContent=this.files[0]?.name||'Choose file'">
-                    <label class="custom-file-label" id="logFileName">Choose file</label>
+                    <input type="file" class="custom-file-input" id="logFile" accept=".json,.log,.txt" data-change="pick-file">
+                    <label class="custom-file-label" for="logFile" id="logFileName">Choose file</label>
                   </div></div>
-                  <small class="text-muted">Cowrie cowrie.json format — one event per line</small>
+                  <small class="text-muted">cowrie.json format: one JSON event per line, max 50 MB</small>
                 </div></div>
-                <div class="col-md-4"><button class="btn btn-info btn-block" onclick="uploadLogFile()" id="uploadBtn"><i class="fas fa-file-import mr-1"></i>Import Events</button></div>
+                <div class="col-md-4"><button class="btn btn-info btn-block" data-action="upload-log" id="uploadBtn"><i class="fas fa-file-import mr-1"></i>Import events</button></div>
               </div>
-              <div id="uploadProgress" style="display:none;margin-top:14px">
-                <div class="progress" style="height:6px"><div class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width:100%"></div></div>
-                <p class="text-muted mt-1 mb-0" style="font-size:12px">Uploading and processing events…</p>
-              </div>
-              <div class="upload-result" id="uploadResult">
-                <hr><h6 id="uploadMessage" class="text-success"></h6>
-                <div class="row mt-2" id="uploadStats"></div>
-                <div id="uploadErrors" style="display:none;margin-top:10px"><strong class="text-danger">Sample errors:</strong><ul id="uploadErrorList" class="text-danger small mt-1"></ul></div>
-              </div>
+              <div id="uploadResult" class="mt-3" style="display:none"></div>
             </div>
           </div>
-
-          <!-- ③ Alert Rules -->
           <div class="cfg-section">
-            <div class="cfg-header" onclick="toggleCfg(this)">
+            <div class="cfg-header" data-action="toggle-section">
               <div class="cfg-icon" style="background:rgba(240,136,62,0.15);color:var(--hd-amber3)"><i class="fas fa-bell"></i></div>
-              <div><div class="cfg-title">Alert Rules</div><div class="cfg-sub">Define conditions that trigger notifications</div></div>
+              <div><div class="cfg-title">Alert rules</div><div class="cfg-sub">Conditions that raise alerts; session rules fire once per session, source rules once per window</div></div>
+              
               <i class="fas fa-chevron-down cfg-chevron"></i>
             </div>
             <div class="cfg-body">
-              <div class="row">
-                <div class="col-md-4"><div class="form-group"><label>Rule Name</label><input type="text" id="rName" class="form-control" placeholder="SSH Brute Force Detection"></div></div>
-                <div class="col-md-3"><div class="form-group"><label>Condition</label>
-                  <select id="rCondition" class="form-control">
-                    <option value="login_attempts_gt">Failed Logins &gt; Threshold</option>
-                    <option value="login_success">Successful Login</option>
-                    <option value="commands_run_gt">Commands Run &gt; Threshold</option>
-                    <option value="files_downloaded_gt">Files Downloaded &gt; Threshold</option>
-                  </select>
+              <div class="row" data-min-role="admin">
+                <div class="col-md-3"><div class="form-group"><label for="rName">Rule name</label><input type="text" id="rName" class="form-control" maxlength="255" placeholder="SSH brute force"></div></div>
+                <div class="col-md-3"><div class="form-group"><label for="rCondition">Condition</label>
+                  <select id="rCondition" class="form-control" data-change="rule-condition"></select>
                 </div></div>
-                <div class="col-md-2"><div class="form-group"><label>Threshold</label><input type="number" id="rThreshold" class="form-control" value="10"></div></div>
-                <div class="col-md-2"><div class="form-group"><label>Severity</label><select id="rSeverity" class="form-control"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
-                <div class="col-md-1"><div class="form-group"><label>&nbsp;</label><button class="btn btn-success btn-block" onclick="addRule()" title="Add rule"><i class="fas fa-plus"></i></button></div></div>
+                <div class="col-md-2"><div class="form-group"><label for="rThreshold">Threshold</label><input type="number" id="rThreshold" class="form-control" min="0" value="10"></div></div>
+                <div class="col-md-1"><div class="form-group"><label for="rWindow" title="Minutes (source rules only)">Window</label><input type="number" id="rWindow" class="form-control" min="1" max="1440" placeholder="min" disabled></div></div>
+                <div class="col-md-2"><div class="form-group"><label for="rSeverity">Severity</label><select id="rSeverity" class="form-control"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
+                <div class="col-md-1"><div class="form-group"><label>&nbsp;</label><button class="btn btn-success btn-block" data-action="add-rule" title="Add rule"><i class="fas fa-plus"></i></button></div></div>
               </div>
               <table class="table table-sm table-bordered mt-1">
-                <thead><tr><th>Rule Name</th><th>Condition</th><th>Threshold</th><th>Severity</th><th>Status</th><th>Actions</th></tr></thead>
-                <tbody id="rulesBody"><tr><td colspan="6" class="text-center text-muted py-2">Loading rules…</td></tr></tbody>
+                <thead><tr><th>Rule</th><th>Condition</th><th>Threshold</th><th>Window</th><th>Severity</th><th>Status</th><th data-min-role="admin">Actions</th></tr></thead>
+                <tbody id="rulesBody"><tr><td colspan="7" class="text-center text-muted py-2">Loading rules…</td></tr></tbody>
               </table>
             </div>
           </div>
-
-          <!-- ④ Alerts & Notifications -->
-          <div class="cfg-section">
-            <div class="cfg-header" onclick="toggleCfg(this)">
-              <div class="cfg-icon" style="background:rgba(63,185,80,0.12);color:var(--hd-green3)"><i class="fas fa-satellite-dish"></i></div>
-              <div><div class="cfg-title">Alerts &amp; Notifications</div><div class="cfg-sub">Webhook, Email and Telegram delivery channels</div></div>
+          <div class="cfg-section" data-min-role="admin">
+            <div class="cfg-header" data-action="toggle-section">
+              <div class="cfg-icon" style="background:rgba(63,185,80,0.12);color:var(--hd-green3)"><i class="fas fa-paper-plane"></i></div>
+              <div><div class="cfg-title">Notifications</div><div class="cfg-sub">Webhook, email and Telegram delivery for new alerts. Secrets are stored encrypted and never sent back to the browser.</div></div>
+              
               <i class="fas fa-chevron-down cfg-chevron"></i>
             </div>
             <div class="cfg-body">
-              <!-- Webhook -->
               <p class="text-muted small mb-2" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px">Webhook</p>
               <div class="row">
-                <div class="col-md-7"><div class="form-group"><label>Webhook URL <small class="text-muted">(Slack, Teams, custom)</small></label>
+                <div class="col-md-7"><div class="form-group"><label for="notifWebhookUrl">Webhook URL <small class="text-muted">(Slack, Teams, custom; https only, no private addresses)</small></label>
                   <div class="input-group">
-                    <input type="url" id="notifWebhookUrl" class="form-control" placeholder="https://hooks.slack.com/services/…">
-                    <div class="input-group-append"><button class="btn btn-outline-secondary" onclick="testWebhook()"><i class="fas fa-paper-plane mr-1"></i>Test</button></div>
+                    <input type="url" id="notifWebhookUrl" class="form-control" maxlength="500" autocomplete="off" placeholder="https://hooks.example.com/…">
+                    <div class="input-group-append"><button class="btn btn-outline-secondary" data-action="test-channel" data-channel="webhook"><i class="fas fa-paper-plane mr-1"></i>Test</button></div>
                   </div>
+                  <small class="text-muted" id="webhookSaved"></small>
                 </div></div>
                 <div class="col-md-5 d-flex align-items-center pt-3">
                   <div class="custom-control custom-switch"><input type="checkbox" class="custom-control-input" id="notifWebhookEnabled"><label class="custom-control-label" for="notifWebhookEnabled">Enable webhook</label></div>
                 </div>
               </div>
-              <div id="webhookTestResult" style="display:none;margin-bottom:10px;font-size:13px"></div>
               <div class="cfg-divider"></div>
-              <!-- Email -->
               <p class="text-muted small mb-2" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px">Email (SMTP)</p>
               <div class="row">
-                <div class="col-md-4"><div class="form-group"><label>Send Alerts To</label><input type="email" id="notifEmailTo" class="form-control" placeholder="security@example.com"></div></div>
-                <div class="col-md-4"><div class="form-group"><label>SMTP Host</label><input type="text" id="notifEmailHost" class="form-control" placeholder="smtp.gmail.com"></div></div>
-                <div class="col-md-2"><div class="form-group"><label>Port</label><input type="number" id="notifEmailPort" class="form-control" value="587"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="notifEmailTo">Send alerts to</label><input type="email" id="notifEmailTo" class="form-control" placeholder="security@example.com"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="notifEmailHost">SMTP host</label><input type="text" id="notifEmailHost" class="form-control" placeholder="smtp.example.com"></div></div>
+                <div class="col-md-2"><div class="form-group"><label for="notifEmailPort">Port</label><input type="number" id="notifEmailPort" class="form-control" value="587" min="1" max="65535"></div></div>
                 <div class="col-md-2 d-flex align-items-center pt-3">
                   <div class="custom-control custom-switch"><input type="checkbox" class="custom-control-input" id="notifEmailEnabled"><label class="custom-control-label" for="notifEmailEnabled">Enable</label></div>
                 </div>
               </div>
               <div class="row">
-                <div class="col-md-4"><div class="form-group"><label>SMTP Username</label><input type="text" id="notifEmailUser" class="form-control" placeholder="sender@example.com"></div></div>
-                <div class="col-md-4"><div class="form-group"><label>SMTP Password / App Password</label><input type="password" id="notifEmailPass" class="form-control" placeholder="Leave blank to keep saved password"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="notifEmailUser">SMTP username</label><input type="text" id="notifEmailUser" class="form-control" autocomplete="off" placeholder="sender@example.com"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="notifEmailPass">SMTP password</label><input type="password" id="notifEmailPass" class="form-control" autocomplete="new-password" placeholder="Leave blank to keep the saved one"></div></div>
                 <div class="col-md-4 d-flex align-items-center pt-3">
-                  <button class="btn btn-sm btn-outline-info" onclick="testEmail()" id="testEmailBtn"><i class="fas fa-envelope mr-1"></i>Test Email</button>
-                  <span id="emailTestResult" style="display:none;margin-left:8px;font-size:12px"></span>
+                  <button class="btn btn-sm btn-outline-info" data-action="test-channel" data-channel="email"><i class="fas fa-envelope mr-1"></i>Test email</button>
                 </div>
               </div>
               <div class="cfg-divider"></div>
-              <!-- Telegram -->
-              <p class="text-muted small mb-2" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px"><i class="fab fa-telegram mr-1" style="color:var(--hd-teal3)"></i>Telegram</p>
+              <p class="text-muted small mb-2" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px"><i class="fab fa-telegram mr-1"></i>Telegram</p>
               <div class="row">
-                <div class="col-md-5"><div class="form-group"><label>Bot Token <small class="text-muted">(from @BotFather)</small></label><input type="password" class="form-control" id="tgBotToken" placeholder="123456789:ABCdef…"></div></div>
-                <div class="col-md-3"><div class="form-group"><label>Chat ID <small class="text-muted">(@userinfobot)</small></label><input type="text" class="form-control" id="tgChatId" placeholder="123456789"></div></div>
+                <div class="col-md-5"><div class="form-group"><label for="tgBotToken">Bot token</label><input type="password" class="form-control" id="tgBotToken" autocomplete="new-password" placeholder="Leave blank to keep the saved one"></div></div>
+                <div class="col-md-3"><div class="form-group"><label for="tgChatId">Chat ID</label><input type="text" class="form-control" id="tgChatId" placeholder="123456789"></div></div>
                 <div class="col-md-2 d-flex align-items-center pt-3">
                   <div class="custom-control custom-switch"><input type="checkbox" class="custom-control-input" id="tgEnabled"><label class="custom-control-label" for="tgEnabled">Enable</label></div>
                 </div>
                 <div class="col-md-2 d-flex align-items-center pt-3">
-                  <button class="btn btn-sm btn-info" onclick="testTelegram()" id="testTelegramBtn"><i class="fab fa-telegram mr-1"></i>Test</button>
-                  <span id="telegramTestResult" style="display:none;margin-left:8px;font-size:12px"></span>
+                  <button class="btn btn-sm btn-info" data-action="test-channel" data-channel="telegram"><i class="fab fa-telegram mr-1"></i>Test</button>
                 </div>
               </div>
               <div class="cfg-divider"></div>
-              <!-- Severity + Save -->
               <div class="row align-items-end">
-                <div class="col-md-4"><div class="form-group mb-0"><label>Minimum Severity to Notify</label>
-                  <select id="notifMinSev" class="form-control"><option value="low">All (Low+)</option><option value="medium">Medium+</option><option value="high" selected>High only</option></select>
+                <div class="col-md-4"><div class="form-group mb-0"><label for="notifMinSev">Minimum severity to notify</label>
+                  <select id="notifMinSev" class="form-control"><option value="low">All (low+)</option><option value="medium">Medium+</option><option value="high" selected>High only</option></select>
                 </div></div>
-                <div class="col-md-8"><button class="btn btn-sm btn-success" onclick="saveNotifications()"><i class="fas fa-save mr-1"></i>Save Notification Settings</button></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- ⑤ API Integrations -->
-          <div class="cfg-section">
-            <div class="cfg-header" onclick="toggleCfg(this)">
-              <div class="cfg-icon" style="background:rgba(137,87,229,0.15);color:var(--hd-purple3)"><i class="fas fa-key"></i></div>
-              <div><div class="cfg-title">API Integrations</div><div class="cfg-sub">GeoIP enrichment and VirusTotal malware scanning</div></div>
-              <i class="fas fa-chevron-down cfg-chevron"></i>
-            </div>
-            <div class="cfg-body">
-              <div class="row">
-                <div class="col-md-6">
-                  <p class="text-muted small mb-1" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px">GeoIP — ip-api.com</p>
-                  <p class="text-muted small mb-0">Free tier · 45 req/min · No key required. Runs automatically for each new attacker IP.</p>
-                  <span class="cfg-tag mt-2 d-inline-block" style="background:rgba(63,185,80,0.12);color:var(--hd-green3)"><i class="fas fa-check-circle mr-1"></i>Active</span>
-                </div>
-                <div class="col-md-6">
-                  <p class="text-muted small mb-1" style="text-transform:uppercase;letter-spacing:.05em;font-size:10px">VirusTotal</p>
-                  <p class="text-muted small mb-1">Malware reputation scoring. API key is loaded from the server environment — it cannot be changed here.</p>
-                  <span id="vtStatusBadge" class="cfg-tag mt-1 d-inline-block" style="background:rgba(255,255,255,0.07);color:var(--hd-text3)"><i class="fas fa-key mr-1"></i>Env-configured</span>
-                  <div class="mt-2"><small class="text-muted">Configure key via <code>VT_API_KEY</code> in <code>backend/.env</code>, then restart the backend.</small></div>
+                <div class="col-md-8">
+                  <button class="btn btn-sm btn-success" data-action="save-notifications"><i class="fas fa-save mr-1"></i>Save notification settings</button>
+                  <button class="btn btn-sm btn-outline-danger ml-1" data-action="clear-secrets" title="Remove the stored webhook URL, SMTP password and bot token"><i class="fas fa-eraser mr-1"></i>Forget stored secrets</button>
                 </div>
               </div>
             </div>
           </div>
-
-          <!-- ⑥ Data Retention -->
-          <div class="cfg-section">
-            <div class="cfg-header" onclick="toggleCfg(this)">
+          <div class="cfg-section" data-min-role="admin">
+            <div class="cfg-header" data-action="toggle-section">
               <div class="cfg-icon" style="background:rgba(207,34,46,0.12);color:var(--hd-red3)"><i class="fas fa-database"></i></div>
-              <div><div class="cfg-title">Data Retention</div><div class="cfg-sub">How long to keep events, sessions and enrichments</div></div>
+              <div><div class="cfg-title">Data retention</div><div class="cfg-sub">How long to keep events, sessions and enrichments; purges run daily</div></div>
               <span id="lastPurgeBadge" class="cfg-tag" style="background:rgba(255,255,255,0.07);color:var(--hd-text3)"></span>
               <i class="fas fa-chevron-down cfg-chevron"></i>
             </div>
             <div class="cfg-body">
               <div class="row">
-                <div class="col-md-4"><div class="form-group"><label>Raw Events — keep for</label><select id="retEvents" class="form-control"><option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></div></div>
-                <div class="col-md-4"><div class="form-group"><label>Sessions — keep for</label><select id="retSessions" class="form-control"><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></div></div>
-                <div class="col-md-4"><div class="form-group"><label>IP Enrichments — keep for</label><select id="retEnrich" class="form-control"><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="retEvents">Raw events: keep for (days)</label><input type="number" id="retEvents" class="form-control" min="1" max="3650" value="60"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="retSessions">Sessions and alerts: keep for (days)</label><input type="number" id="retSessions" class="form-control" min="1" max="3650" value="90"></div></div>
+                <div class="col-md-4"><div class="form-group"><label for="retEnrich">IP enrichments: keep for (days)</label><input type="number" id="retEnrich" class="form-control" min="1" max="3650" value="90"></div></div>
               </div>
-              <div id="purgeResult" style="display:none;margin-bottom:10px"></div>
-              <button class="btn btn-sm btn-primary mr-2" onclick="saveRetention()"><i class="fas fa-save mr-1"></i>Save Policy</button>
-              <button class="btn btn-sm btn-danger" onclick="triggerPurge()" id="purgeBtn"><i class="fas fa-trash mr-1"></i>Purge Old Data Now</button>
-              <small class="text-muted ml-2">Auto-purge runs daily at startup.</small>
+              <div id="purgeResult" class="mb-2" style="display:none"></div>
+              <button class="btn btn-sm btn-primary mr-2" data-action="save-retention"><i class="fas fa-save mr-1"></i>Save policy</button>
+              <button class="btn btn-sm btn-danger" data-action="purge" id="purgeBtn"><i class="fas fa-trash mr-1"></i>Purge old data now</button>
             </div>
           </div>
-
           </div>
         </section>
     </div>
@@ -343,539 +278,8 @@
 <script src="plugins/jquery/jquery.min.js"></script>
 <script src="plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="dist/js/adminlte.min.js"></script>
-<script src="config.js"></script>
-<script src="sidebar.js"></script>
-<script>
-const API = window._HD_API;
-
-function getToken() { return localStorage.getItem('hd_token'); }
-function authHdr() { return { 'Authorization': 'Bearer ' + getToken(), 'Content-Type': 'application/json' }; }
-
-function logout() {
-    localStorage.removeItem('hd_token');
-    window.location.href = 'login.html';
-}
-
-// ── Guard + sidebar user info ──────────────────────────────────────────────
-if (!getToken()) window.location.href = 'login.html';
-try {
-    const p = JSON.parse(atob(getToken().split('.')[1]));
-    if (p.role === 'admin') {
-        document.getElementById('usersNavItem').style.display = '';
-        const ml = document.getElementById('userMgmtLink');
-        if (ml) ml.style.display = '';
-    }
-    if (p.sub) {
-        document.getElementById('sidebarUsername').textContent = p.sub.split('@')[0];
-        const fe = document.getElementById('sidebarFullEmail');
-        if (fe) fe.textContent = p.sub;
-        const rb = document.getElementById('sidebarRoleBadge');
-        if (rb) {
-            rb.textContent = p.role || 'analyst';
-            rb.className = 'badge mt-1 ' + (p.role === 'admin' ? 'badge-danger' : p.role === 'analyst' ? 'badge-primary' : 'badge-secondary');
-        }
-    }
-} catch(e) {}
-
-// ── Accordion toggle ───────────────────────────────────────────────────────
-function toggleCfg(header) {
-    const body = header.nextElementSibling;
-    const isOpen = header.classList.contains('open');
-    header.classList.toggle('open', !isOpen);
-    body.classList.toggle('open', !isOpen);
-}
-
-// ── Mode toggle ────────────────────────────────────────────────────────────
-function toggleMode() {
-    const mode = document.getElementById('cfgMode').value;
-    document.getElementById('liveFields').style.display = (mode === 'live') ? '' : 'none';
-}
-
-// ── Load saved config ──────────────────────────────────────────────────────
-async function loadConfig() {
-    try {
-        const r = await fetch(API + '/api/honeypot-config', { headers: authHdr() });
-        if (!r.ok) return;
-        const cfg = await r.json();
-        document.getElementById('cfgType').value     = cfg.honeypot_type    || 'cowrie';
-        document.getElementById('cfgMode').value     = cfg.connection_mode  || 'live';
-        document.getElementById('cfgSensor').value   = cfg.sensor_name      || '';
-        document.getElementById('cfgHost').value     = cfg.host             || '';
-        document.getElementById('cfgPort').value     = cfg.port             || 2222;
-        document.getElementById('cfgProtocol').value = cfg.protocol         || 'TCP';
-        document.getElementById('cfgLogPath').value  = cfg.log_path         || '';
-        document.getElementById('cfgNotes').value    = cfg.notes            || '';
-        toggleMode();
-        updateConnBadge(cfg.last_test_status);
-    } catch (e) { console.warn('Could not load config:', e); }
-}
-
-function updateConnBadge(status) {
-    const badge = document.getElementById('connBadge');
-    if (status === 'connected') {
-        badge.className = 'badge badge-success status-badge';
-        badge.textContent = 'Connected';
-    } else if (status === 'failed') {
-        badge.className = 'badge badge-danger status-badge';
-        badge.textContent = 'Failed';
-    } else {
-        badge.className = 'badge badge-secondary status-badge';
-        badge.textContent = 'Not Tested';
-    }
-}
-
-// ── HD_UC_03: Test Connection ──────────────────────────────────────────────
-async function testConnection() {
-    const host = document.getElementById('cfgHost').value.trim();
-    const port = parseInt(document.getElementById('cfgPort').value, 10);
-    const box  = document.getElementById('testResult');
-
-    if (!host) { alert('Enter a host / IP to test.'); return; }
-
-    box.style.display = '';
-    box.className = 'test-result-box';
-    box.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Testing connection to ' + host + ':' + port + '…';
-
-    try {
-        const r = await fetch(API + '/api/honeypot-config/test', {
-            method: 'POST',
-            headers: authHdr(),
-            body: JSON.stringify({ host, port }),
-        });
-        const data = await r.json();
-        box.className = 'test-result-box ' + (data.connected ? 'success' : 'danger');
-        box.innerHTML = (data.connected ? '<i class="fas fa-check-circle"></i> ' : '<i class="fas fa-times-circle"></i> ') + data.message;
-        updateConnBadge(data.status);
-    } catch (e) {
-        box.className = 'test-result-box danger';
-        box.innerHTML = '<i class="fas fa-times-circle"></i> Request failed: ' + e.message;
-    }
-}
-
-// ── HD_UC_03: Save Config ──────────────────────────────────────────────────
-async function saveConnection() {
-    const payload = {
-        honeypot_type:   document.getElementById('cfgType').value,
-        connection_mode: document.getElementById('cfgMode').value,
-        sensor_name:     document.getElementById('cfgSensor').value.trim(),
-        host:            document.getElementById('cfgHost').value.trim(),
-        port:            parseInt(document.getElementById('cfgPort').value, 10),
-        protocol:        document.getElementById('cfgProtocol').value,
-        log_path:        document.getElementById('cfgLogPath').value.trim(),
-        notes:           document.getElementById('cfgNotes').value.trim() || null,
-    };
-    try {
-        const r = await fetch(API + '/api/honeypot-config', {
-            method: 'POST',
-            headers: authHdr(),
-            body: JSON.stringify(payload),
-        });
-        const data = await r.json();
-        if (data.saved) {
-            toastSuccess('Configuration saved successfully');
-        } else {
-            alert('Save failed');
-        }
-    } catch (e) {
-        alert('Save failed: ' + e.message);
-    }
-}
-
-// ── HD_UC_05: Upload Log File ──────────────────────────────────────────────
-async function uploadLogFile() {
-    const fileInput = document.getElementById('logFile');
-    if (!fileInput.files.length) { alert('Please select a file first.'); return; }
-
-    const file = fileInput.files[0];
-    const formData = new FormData();
-    formData.append('file', file);
-
-    document.getElementById('uploadProgress').style.display = '';
-    document.getElementById('uploadResult').style.display = 'none';
-    document.getElementById('uploadBtn').disabled = true;
-
-    try {
-        const r = await fetch(API + '/api/upload/logs', {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + getToken() },
-            body: formData,
-        });
-        const data = await r.json();
-
-        document.getElementById('uploadProgress').style.display = 'none';
-        document.getElementById('uploadResult').style.display = '';
-
-        const msgEl = document.getElementById('uploadMessage');
-        if (r.ok) {
-            msgEl.className = 'text-success';
-            msgEl.textContent = data.message;
-        } else {
-            msgEl.className = 'text-danger';
-            msgEl.textContent = data.detail || 'Upload failed';
-        }
-
-        if (r.ok) {
-            const statsEl = document.getElementById('uploadStats');
-            statsEl.innerHTML = [
-                { val: data.total_lines, lbl: 'Total Lines',  color: 'secondary' },
-                { val: data.processed,   lbl: 'Processed',    color: 'success' },
-                { val: data.skipped,     lbl: 'Skipped',      color: 'info' },
-                { val: data.errors,      lbl: 'Errors',       color: 'danger' },
-            ].map(s => `
-                <div class="col-3">
-                    <div class="stat-card border-${s.color}">
-                        <div class="stat-val text-${s.color}">${s.val}</div>
-                        <div class="stat-lbl">${s.lbl}</div>
-                    </div>
-                </div>`).join('');
-
-            if (data.error_samples && data.error_samples.length) {
-                document.getElementById('uploadErrors').style.display = '';
-                const ul = document.getElementById('uploadErrorList');
-                ul.innerHTML = data.error_samples.map(e => `<li>${e}</li>`).join('');
-            } else {
-                document.getElementById('uploadErrors').style.display = 'none';
-            }
-        }
-    } catch (e) {
-        document.getElementById('uploadProgress').style.display = 'none';
-        document.getElementById('uploadResult').style.display = '';
-        document.getElementById('uploadMessage').className = 'text-danger';
-        document.getElementById('uploadMessage').textContent = 'Upload failed: ' + e.message;
-    } finally {
-        document.getElementById('uploadBtn').disabled = false;
-    }
-}
-
-// ── Alert Rules ────────────────────────────────────────────────────────────
-const CONDITION_LABELS = {
-    login_attempts_gt:  'Failed Logins > Threshold',
-    login_success:      'Successful Login',
-    commands_run_gt:    'Commands Run > Threshold',
-    files_downloaded_gt:'Files Downloaded > Threshold',
-};
-
-async function loadRules() {
-    try {
-        const r = await fetch(API + '/api/alert-rules', { headers: authHdr() });
-        if (!r.ok) return;
-        const data = await r.json();
-        renderRules(Array.isArray(data) ? data : (data.rules || []));
-    } catch (e) { /* rules API not yet mounted — silently skip */ }
-}
-
-function renderRules(rules) {
-    const tbody = document.getElementById('rulesBody');
-    if (!rules.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No rules defined yet</td></tr>';
-        return;
-    }
-    tbody.innerHTML = rules.map(r => `
-        <tr>
-            <td>${r.name}</td>
-            <td>${CONDITION_LABELS[r.condition] || r.condition}</td>
-            <td>${r.threshold}</td>
-            <td><span class="badge badge-${r.severity === 'high' ? 'danger' : r.severity === 'medium' ? 'warning' : 'secondary'}">${r.severity}</span></td>
-            <td><span class="badge badge-${r.enabled ? 'success' : 'secondary'}">${r.enabled ? 'Active' : 'Disabled'}</span></td>
-            <td>
-                <button class="btn btn-xs btn-${r.enabled ? 'warning' : 'success'}" onclick="toggleRule(${r.id}, ${r.enabled})" title="${r.enabled ? 'Disable' : 'Enable'}">
-                    <i class="fas fa-${r.enabled ? 'pause' : 'play'}"></i>
-                </button>
-                <button class="btn btn-xs btn-danger ml-1" onclick="deleteRule(${r.id})" title="Delete">
-                    <i class="fas fa-trash"></i>
-                </button>
-            </td>
-        </tr>`).join('');
-}
-
-async function addRule() {
-    const name      = document.getElementById('rName').value.trim();
-    const condition = document.getElementById('rCondition').value;
-    const threshold = parseInt(document.getElementById('rThreshold').value, 10);
-    const severity  = document.getElementById('rSeverity').value;
-    if (!name) { alert('Enter a rule name.'); return; }
-    try {
-        const r = await fetch(API + '/api/alert-rules', {
-            method: 'POST',
-            headers: authHdr(),
-            body: JSON.stringify({ name, condition, threshold, severity }),
-        });
-        if (r.ok) { loadRules(); toastSuccess('Rule added'); }
-        else { const d = await r.json(); alert(d.detail || 'Failed to add rule'); }
-    } catch (e) { alert('Failed: ' + e.message); }
-}
-
-async function toggleRule(id, currentlyEnabled) {
-    try {
-        await fetch(API + '/api/alert-rules/' + id, {
-            method: 'PUT',
-            headers: authHdr(),
-            body: JSON.stringify({ enabled: !currentlyEnabled }),
-        });
-        loadRules();
-    } catch (e) { alert('Failed: ' + e.message); }
-}
-
-async function deleteRule(id) {
-    if (!confirm('Delete this alert rule?')) return;
-    try {
-        await fetch(API + '/api/alert-rules/' + id, { method: 'DELETE', headers: authHdr() });
-        loadRules();
-    } catch (e) { alert('Failed: ' + e.message); }
-}
-
-// ── Toast helper ───────────────────────────────────────────────────────────
-function toastSuccess(msg) {
-    const t = document.createElement('div');
-    t.style.cssText = 'position:fixed;bottom:24px;right:24px;background:#28a745;color:#fff;padding:12px 20px;border-radius:6px;z-index:9999;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,.2)';
-    t.textContent = msg;
-    document.body.appendChild(t);
-    setTimeout(() => t.remove(), 3000);
-}
-
-// ── HD_UC_15: Retention ────────────────────────────────────────────────────
-async function loadRetention() {
-    try {
-        const r = await fetch(API + '/api/retention', { headers: authHdr() });
-        if (!r.ok) return;
-        const d = await r.json();
-        setSelectVal('retEvents',   d.events_days   || 60);
-        setSelectVal('retSessions', d.sessions_days || 90);
-        setSelectVal('retEnrich',   d.enrichment_days || 90);
-        const badge = document.getElementById('lastPurgeBadge');
-        if (d.last_purge_at) {
-            badge.className = 'badge badge-success';
-            badge.textContent = 'Last purge: ' + new Date(d.last_purge_at).toLocaleString();
-        } else {
-            badge.className = 'badge badge-secondary';
-            badge.textContent = 'Never purged';
-        }
-    } catch(e) { console.warn('retention load failed', e); }
-}
-
-function setSelectVal(id, val) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const opt = Array.from(el.options).find(o => parseInt(o.value) === parseInt(val));
-    if (opt) el.value = opt.value;
-}
-
-async function saveRetention() {
-    const payload = {
-        events_days:     parseInt(document.getElementById('retEvents').value),
-        sessions_days:   parseInt(document.getElementById('retSessions').value),
-        enrichment_days: parseInt(document.getElementById('retEnrich').value),
-    };
-    try {
-        const r = await fetch(API + '/api/retention', {
-            method: 'POST', headers: authHdr(), body: JSON.stringify(payload),
-        });
-        if (r.ok) toastSuccess('Retention policy saved');
-        else alert('Save failed');
-    } catch(e) { alert('Save failed: ' + e.message); }
-}
-
-async function triggerPurge() {
-    if (!confirm('This will immediately delete all events and sessions older than your retention limits. Continue?')) return;
-    const btn = document.getElementById('purgeBtn');
-    const res = document.getElementById('purgeResult');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Purging…';
-    res.style.display = 'none';
-    try {
-        const r = await fetch(API + '/api/retention/purge', { method: 'POST', headers: authHdr() });
-        const d = await r.json();
-        res.style.display = '';
-        if (r.ok && d.success) {
-            res.className = 'alert alert-success';
-            const enrichMsg = (d.deleted_enrichments != null) ? `, ${d.deleted_enrichments} enrichments` : '';
-            res.innerHTML = `<i class="fas fa-check-circle mr-1"></i><strong>Purge complete:</strong>
-                ${d.deleted_events} events, ${d.deleted_sessions} sessions${enrichMsg} deleted.
-                Completed at ${new Date(d.purged_at).toLocaleString()}.`;
-            loadRetention();
-        } else {
-            res.className = 'alert alert-danger';
-            res.textContent = d.detail || 'Purge failed';
-        }
-    } catch(e) {
-        res.style.display = '';
-        res.className = 'alert alert-danger';
-        res.textContent = 'Purge error: ' + e.message;
-    } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fas fa-trash"></i> Purge Old Data Now';
-    }
-}
-
-// ── Notifications ──────────────────────────────────────────────────────────
-async function loadNotifications() {
-    try {
-        const r = await fetch(API + '/api/notifications', { headers: authHdr() });
-        if (!r.ok) return;
-        const d = await r.json();
-        document.getElementById('notifWebhookUrl').value     = d.webhook_url    || '';
-        document.getElementById('notifWebhookEnabled').checked = d.webhook_enabled || false;
-        document.getElementById('notifEmailTo').value        = d.email_to       || '';
-        document.getElementById('notifEmailHost').value      = d.email_host     || '';
-        document.getElementById('notifEmailPort').value      = d.email_port     || 587;
-        document.getElementById('notifEmailUser').value      = d.email_user     || '';
-        document.getElementById('notifEmailEnabled').checked = d.email_enabled  || false;
-        document.getElementById('notifMinSev').value         = d.min_severity   || 'high';
-        document.getElementById('tgEnabled').checked         = d.tg_enabled     || false;
-        document.getElementById('tgBotToken').value          = d.tg_bot_token   || '';
-        document.getElementById('tgChatId').value            = d.tg_chat_id     || '';
-    } catch(e) { console.warn('notifications load failed', e); }
-}
-
-function collectNotificationPayload() {
-    return {
-        webhook_url:     document.getElementById('notifWebhookUrl').value.trim() || null,
-        webhook_enabled: document.getElementById('notifWebhookEnabled').checked,
-        email_to:        document.getElementById('notifEmailTo').value.trim()    || null,
-        email_host:      document.getElementById('notifEmailHost').value.trim()  || null,
-        email_port:      parseInt(document.getElementById('notifEmailPort').value) || 587,
-        email_user:      document.getElementById('notifEmailUser').value.trim()  || null,
-        email_pass:      document.getElementById('notifEmailPass').value.trim()  || null,
-        email_enabled:   document.getElementById('notifEmailEnabled').checked,
-        min_severity:    document.getElementById('notifMinSev').value,
-        tg_enabled:      document.getElementById('tgEnabled').checked,
-        tg_bot_token:    document.getElementById('tgBotToken').value.trim() || null,
-        tg_chat_id:      document.getElementById('tgChatId').value.trim() || null,
-    };
-}
-
-async function saveNotifications(showToast = true) {
-    const payload = collectNotificationPayload();
-    try {
-        const r = await fetch(API + '/api/notifications', {
-            method: 'POST', headers: authHdr(), body: JSON.stringify(payload),
-        });
-        if (r.ok) {
-            if (showToast) toastSuccess('Notification settings saved');
-            return true;
-        }
-        const d = await r.json().catch(() => ({}));
-        if (showToast) alert('Save failed: ' + (d.detail || r.statusText));
-        return false;
-    } catch(e) {
-        if (showToast) alert('Save failed: ' + e.message);
-        return false;
-    }
-}
-
-async function testWebhook() {
-    const box = document.getElementById('webhookTestResult');
-    box.style.display = '';
-    box.textContent = 'Saving and sending test...';
-    box.className = 'text-muted';
-    try {
-        const payload = collectNotificationPayload();
-        if (!payload.webhook_url) {
-            box.textContent = 'Enter a webhook URL first';
-            box.className = 'text-danger';
-            return;
-        }
-        const saved = await saveNotifications(false);
-        if (!saved) {
-            box.textContent = 'Could not save notification settings before testing';
-            box.className = 'text-danger';
-            return;
-        }
-        const r = await fetch(API + '/api/notifications/test-webhook', {
-            method: 'POST', headers: authHdr(),
-        });
-        const d = await r.json();
-        box.textContent = d.success ? '✓ ' + d.message : '✗ ' + (d.message || d.detail || 'Request failed');
-        box.className = d.success ? 'text-success' : 'text-danger';
-    } catch(e) {
-        box.textContent = '✗ ' + e.message;
-        box.className = 'text-danger';
-    }
-}
-
-async function testTelegram() {
-    const box = document.getElementById('telegramTestResult');
-    const btn = document.getElementById('testTelegramBtn');
-    box.style.display = '';
-    box.textContent = 'Saving and sending...';
-    box.className = 'text-muted';
-    btn.disabled = true;
-    try {
-        const payload = collectNotificationPayload();
-        if (!payload.tg_bot_token || !payload.tg_chat_id) {
-            box.textContent = 'Enter Telegram bot token and chat ID first';
-            box.className = 'text-danger';
-            return;
-        }
-        const saved = await saveNotifications(false);
-        if (!saved) {
-            box.textContent = 'Could not save Telegram settings before testing';
-            box.className = 'text-danger';
-            return;
-        }
-        const r = await fetch(API + '/api/notifications/test-telegram', {
-            method: 'POST', headers: authHdr(),
-        });
-        const d = await r.json();
-        if (r.ok && d.success) {
-            box.textContent = '✓ Message sent!';
-            box.className = 'text-success';
-        } else {
-            box.textContent = '✗ ' + (d.detail || d.message || 'Failed');
-            box.className = 'text-danger';
-        }
-    } catch(e) {
-        box.textContent = '✗ ' + e.message;
-        box.className = 'text-danger';
-    } finally {
-        btn.disabled = false;
-    }
-}
-
-async function testEmail() {
-    const box = document.getElementById('emailTestResult');
-    const btn = document.getElementById('testEmailBtn');
-    box.style.display = '';
-    box.textContent = 'Saving and sending...';
-    box.className = 'text-muted';
-    btn.disabled = true;
-    try {
-        const payload = collectNotificationPayload();
-        if (!payload.email_to || !payload.email_host) {
-            box.textContent = 'Enter recipient email and SMTP host first';
-            box.className = 'text-danger';
-            return;
-        }
-        const saved = await saveNotifications(false);
-        if (!saved) {
-            box.textContent = 'Could not save email settings before testing';
-            box.className = 'text-danger';
-            return;
-        }
-        const r = await fetch(API + '/api/notifications/test-email', {
-            method: 'POST', headers: authHdr(),
-        });
-        const d = await r.json();
-        if (r.ok && d.success) {
-            box.textContent = 'Email sent';
-            box.className = 'text-success';
-        } else {
-            box.textContent = (d.detail || d.message || 'Failed');
-            box.className = 'text-danger';
-        }
-    } catch(e) {
-        box.textContent = e.message;
-        box.className = 'text-danger';
-    } finally {
-        btn.disabled = false;
-    }
-}
-
-// ── Init ───────────────────────────────────────────────────────────────────
-loadConfig();
-loadRules();
-loadRetention();
-loadNotifications();
-</script>
+<script src="js/common.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/pages/configuration.js"></script>
 </body>
 </html>

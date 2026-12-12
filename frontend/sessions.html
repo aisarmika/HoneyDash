@@ -3,21 +3,17 @@
 
 <head>
     <meta charset="utf-8">
+  <link rel="icon" type="image/svg+xml" href="dist/img/honeydash-logo.svg">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>InterNetworks HoneyDash | Attack Sessions</title>
-
-    <!-- Google Font: Source Sans Pro -->
-    <link rel="stylesheet"
-        href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700&display=fallback">
+  <link rel="stylesheet" href="vendor/fonts/source-sans-pro/fonts.css">
     <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="plugins/fontawesome-free/css/all.min.css">
     <!-- Theme style -->
     <link rel="stylesheet" href="dist/css/adminlte.min.css">
-    <link rel="stylesheet" href="dist/css/dark-theme.css">
     <link rel="stylesheet" href="enterprise.css">
     <!-- DataTables -->
     <link rel="stylesheet" href="plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
-    <link rel="stylesheet" href="plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
     <style>
         .session-detail pre {
           background:var(--hd-surface2); color:var(--hd-text);
@@ -61,7 +57,7 @@
             <div class="sidebar">
                 <div class="user-panel mt-3 pb-3 mb-3 d-flex">
                     <div class="image">
-                        <img src="dist/img/aisar.PNG" class="img-circle elevation-2" alt="User">
+                        <img src="dist/img/default-avatar.svg" class="img-circle elevation-2" alt="User">
                     </div>
                     <div class="info dropdown">
                         <a href="#" class="d-block dropdown-toggle" data-toggle="dropdown">
@@ -204,7 +200,7 @@
             <div class="col-md-3">
                 <div class="form-group">
                     <label><i class="fas fa-search mr-1"></i>Full-Text Search</label>
-                    <input type="text" id="fSearch" class="form-control" placeholder="IP, username, command…" onkeydown="if(event.key==='Enter')applyFilters()">
+                    <input type="text" id="fSearch" class="form-control" placeholder="IP, username, command…" >
                 </div>
             </div>
             <div class="col-md-2">
@@ -269,7 +265,7 @@
             <div class="col-md-1">
                 <div class="form-group">
                     <label>&nbsp;</label>
-                    <button class="btn btn-primary btn-block" onclick="applyFilters()"><i class="fas fa-search"></i></button>
+                    <button class="btn btn-primary btn-block" data-action="apply-filters"><i class="fas fa-search"></i></button>
                 </div>
             </div>
         </div>
@@ -301,7 +297,7 @@
                 </div>
             </div>
             <div class="col-md-9 d-flex align-items-end justify-content-end">
-                <button class="btn btn-secondary btn-sm" onclick="resetFilters()">
+                <button class="btn btn-secondary btn-sm" data-action="reset-filters">
                     <i class="fas fa-redo mr-1"></i>Reset Filters
                 </button>
                 <span id="filterStatus" class="text-muted ml-3" style="font-size:12px;line-height:31px"></span>
@@ -321,13 +317,13 @@
             </span>
             <!-- Density toggle -->
             <span class="hd-density-toggle" title="Table density">
-                <button class="hd-density-btn active" data-density="comfortable" onclick="setDensity('comfortable')" title="Comfortable"><i class="fas fa-bars"></i></button>
-                <button class="hd-density-btn" data-density="compact" onclick="setDensity('compact')" title="Compact"><i class="fas fa-grip-lines"></i></button>
+                <button class="hd-density-btn active" data-density="comfortable" data-action="density" title="Comfortable"><i class="fas fa-bars"></i></button>
+                <button class="hd-density-btn" data-density="compact" data-action="density" title="Compact"><i class="fas fa-grip-lines"></i></button>
             </span>
-            <button class="btn btn-success btn-sm ml-1" onclick="exportSessions('csv')">
+            <button class="btn btn-success btn-sm ml-1" data-action="export-sessions" data-format="csv">
                 <i class="fas fa-download mr-1"></i>Export CSV
             </button>
-            <button class="btn btn-secondary btn-sm ml-1" onclick="exportSessions('json')">
+            <button class="btn btn-secondary btn-sm ml-1" data-action="export-sessions" data-format="json">
                 <i class="fas fa-code mr-1"></i>JSON
             </button>
         </div>
@@ -448,20 +444,20 @@
                                             <h5 class="card-title">Timeline of Events</h5>
                                         </div>
                                         <div class="card-body">
-                                            <ul class="timeline" id="detailTimeline">
-                                                <li class="text-muted">Loading...</li>
-                                            </ul>
+                                            <div id="detailTimeline">
+                                                <span class="text-muted">Loading...</span>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                                 <div class="modal-footer">
-                                    <button class="btn btn-info" id="attackerProfileBtn" onclick="viewAttackerProfile()">
+                                    <button class="btn btn-info" id="attackerProfileBtn" data-action="attacker-profile" data-min-role="analyst">
                                         <i class="fas fa-user-secret"></i> Attacker Profile
                                     </button>
-                                    <button class="btn btn-warning" id="blockIPBtn" onclick="blockIP()">
-                                        <i class="fas fa-ban"></i> Block IP
+                                    <button class="btn btn-warning" data-action="show-remediation" data-min-role="analyst">
+                                        <i class="fas fa-first-aid"></i> Remediation
                                     </button>
-                                    <button class="btn btn-primary" onclick="exportSession()">
+                                    <button class="btn btn-primary" data-action="export-session">
                                         <i class="fas fa-download"></i> Export
                                     </button>
                                     <button class="btn btn-secondary" data-dismiss="modal">Close</button>
@@ -478,27 +474,7 @@
                                     <h4 class="modal-title">Remediation Steps</h4>
                                     <button type="button" class="close" data-dismiss="modal">&times;</button>
                                 </div>
-                                <div class="modal-body">
-                                    <h5>Immediate Actions:</h5>
-                                    <ul class="list-group mb-3">
-                                        <li class="list-group-item list-group-item-danger">
-                                            <i class="fas fa-shield-alt mr-2"></i> Block IP at firewall
-                                        </li>
-                                        <li class="list-group-item list-group-item-warning">
-                                            <i class="fas fa-search mr-2"></i> Check for successful logins
-                                        </li>
-                                        <li class="list-group-item list-group-item-info">
-                                            <i class="fas fa-file-alt mr-2"></i> Review auth logs
-                                        </li>
-                                    </ul>
-                                    <h5>Long-term Recommendations:</h5>
-                                    <ul class="list-group">
-                                        <li class="list-group-item">Implement fail2ban for SSH</li>
-                                        <li class="list-group-item">Use key-based authentication only</li>
-                                        <li class="list-group-item">Change default SSH port</li>
-                                        <li class="list-group-item">Enable 2FA for admin accounts</li>
-                                    </ul>
-                                </div>
+                                <div class="modal-body" id="remediationBody"></div>
                             </div>
                         </div>
                     </div>
@@ -518,493 +494,10 @@
     <script src="plugins/datatables/jquery.dataTables.min.js"></script>
     <script src="plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
     <script src="dist/js/adminlte.min.js"></script>
-    <script src="config.js"></script>
-    <script src="sidebar.js"></script>
+    <script src="js/common.js"></script>
+    <script src="js/layout.js"></script>
+<script src="js/pages/sessions.js"></script>
 
-    <script>
-        const API_BASE = window._HD_API;
-        const WS_URL   = window._HD_WS;
-
-        // Auth guard
-        const token = localStorage.getItem('hd_token');
-        if (!token) { window.location.href = 'login.html'; }
-
-        // ── Density toggle ───────────────────────────────────────────────
-        function setDensity(mode) {
-            localStorage.setItem('hd_density', mode);
-            const wrap = document.getElementById('sessionsTableWrap');
-            if (wrap) {
-                wrap.classList.toggle('hd-density-compact',     mode === 'compact');
-                wrap.classList.toggle('hd-density-comfortable', mode === 'comfortable');
-            }
-            document.querySelectorAll('.hd-density-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.density === mode);
-            });
-        }
-        // Apply saved preference on load
-        setDensity(localStorage.getItem('hd_density') || 'comfortable');
-
-        function authHeaders() {
-            return { 'Authorization': 'Bearer ' + token };
-        }
-
-        async function apiFetch(path) {
-            const r = await fetch(API_BASE + path, { headers: authHeaders() });
-            if (r.status === 401) { localStorage.removeItem('hd_token'); window.location.href = 'login.html'; }
-            return r.json();
-        }
-
-        function sevBadge(sev) {
-            return `<span class="badge badge-${sev}">${sev.charAt(0).toUpperCase()+sev.slice(1)}</span>`;
-        }
-
-        const PROTO_COLOR = {
-            SSH:'#17a2b8',TELNET:'#6c757d',HTTP:'#fd7e14',HTTPS:'#e83e8c',
-            SMB:'#dc3545',FTP:'#6f42c1',MYSQL:'#28a745',MSSQL:'#007bff',SIP:'#20c997'
-        };
-        function protoBadge(p) {
-            const lbl = (p||'ssh').toUpperCase();
-            const bg  = PROTO_COLOR[lbl] || '#495057';
-            return `<span style="background:${bg};color:#fff;padding:1px 6px;border-radius:3px;font-size:10px;font-weight:700">${lbl}</span>`;
-        }
-        function mlBadge(isAnomaly, score) {
-            if (!isAnomaly) return '';
-            const tip = score != null ? ` title="Anomaly score: ${score.toFixed(3)}"` : '';
-            return ` <span${tip} style="background:rgba(124,58,237,0.18);color:#a78bfa;border:1px solid rgba(124,58,237,0.4);padding:1px 5px;border-radius:3px;font-size:10px;font-weight:700;cursor:help">ML</span>`;
-        }
-
-        const MITRE_MAP = {
-            'SSH Brute Force':         { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
-            'SSH Login':               { id:'T1078',     name:'Valid Accounts',                    tactic:'Initial Access',    color:'#c0392b' },
-            'Command Execution':       { id:'T1059',     name:'Command & Scripting Interpreter',   tactic:'Execution',         color:'#e67e22' },
-            'Malware Download':        { id:'T1105',     name:'Ingress Tool Transfer',             tactic:'Command & Control', color:'#8e44ad' },
-            'SSH Connect':             { id:'T1021.004', name:'Remote Services: SSH',              tactic:'Lateral Movement',  color:'#2980b9' },
-            'HTTP Exploit':            { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',    color:'#c0392b' },
-            'HTTPS Exploit':           { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',    color:'#c0392b' },
-            'SMB/EternalBlue Exploit': { id:'T1210',     name:'Exploitation of Remote Services',   tactic:'Lateral Movement',  color:'#e74c3c' },
-            'FTP Brute Force':         { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
-            'MySQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
-            'MSSQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
-            'SIP Scanning':            { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
-            'Telnet Attack':           { id:'T1021.005', name:'Remote Services: VNC',             tactic:'Lateral Movement',  color:'#2980b9' },
-            'Memcached Abuse':         { id:'T1498.002', name:'Reflection Amplification',         tactic:'Impact',            color:'#d35400' },
-            'Elasticsearch Probe':     { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',   color:'#c0392b' },
-            'PPTP VPN Probe':          { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
-        };
-        // Keyword fallback so unmapped types (generic probes + the remote/friend
-        // honeypot's custom attack_type strings) still resolve to a technique.
-        const MITRE_FALLBACK = [
-            [/brute/i,                      { id:'T1110.001', name:'Brute Force: Password Guessing',    tactic:'Credential Access', color:'#e74c3c' }],
-            [/exploit/i,                    { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',    color:'#c0392b' }],
-            [/malware|download/i,           { id:'T1105',     name:'Ingress Tool Transfer',            tactic:'Command & Control', color:'#8e44ad' }],
-            [/command|shell|exec/i,         { id:'T1059',     name:'Command & Scripting Interpreter',  tactic:'Execution',         color:'#e67e22' }],
-            [/login|valid|credential/i,     { id:'T1078',     name:'Valid Accounts',                   tactic:'Initial Access',    color:'#c0392b' }],
-            [/dos|flood|amplif|abuse/i,     { id:'T1498',     name:'Network Denial of Service',        tactic:'Impact',            color:'#d35400' }],
-            [/scan|probe|discovery|recon/i, { id:'T1046',     name:'Network Service Discovery',        tactic:'Discovery',         color:'#27ae60' }],
-        ];
-        function mitreInfo(attackType) {
-            if (!attackType) return null;
-            if (MITRE_MAP[attackType]) return MITRE_MAP[attackType];
-            for (const [re, info] of MITRE_FALLBACK) { if (re.test(attackType)) return info; }
-            return null;
-        }
-        function mitreBadge(attackType) {
-            const m = mitreInfo(attackType);
-            if (!m) return '';
-            const r = parseInt(m.color.slice(1,3),16), g = parseInt(m.color.slice(3,5),16), b = parseInt(m.color.slice(5,7),16);
-            return ` <span title="${m.id} · ${m.name}&#10;Tactic: ${m.tactic}"
-                style="background:rgba(${r},${g},${b},0.15);color:${m.color};
-                border:1px solid rgba(${r},${g},${b},0.4);border-radius:3px;
-                padding:1px 5px;font-size:9px;font-weight:700;font-family:monospace;
-                cursor:help;white-space:nowrap">${m.id}</span>`;
-        }
-
-        // Country code → flag emoji
-        function countryFlag(code) {
-            if (!code || code.length !== 2) return '';
-            const flag = code.toUpperCase().replace(/./g, c =>
-                String.fromCodePoint(127397 + c.charCodeAt(0)));
-            return flag + ' ';
-        }
-
-        function buildRow(s) {
-            const ts = s.start_time ? new Date(s.start_time).toLocaleString() : '-';
-            const flag = countryFlag(s.country_code);
-            const country = flag + (s.country || '-');
-            // Sensor badge
-            let sensorKey = (s.sensor || '').toLowerCase();
-            let sensorClass = sensorKey.includes('cowrie') ? 'sensor-cowrie'
-                            : sensorKey.includes('dionaea') ? 'sensor-dionaea'
-                            : sensorKey ? 'sensor-remote' : 'sensor-unknown';
-            const sensorLabel = s.sensor || '-';
-            const sensorBadge = `<span class="sensor-badge ${sensorClass}">${sensorLabel}</span>`;
-            return `<tr data-session="${s.session_id}" data-ip="${s.src_ip || ''}">
-                <td><code style="font-size:10px">${s.session_id.substring(0,12)}…</code></td>
-                <td class="col-nowrap" style="font-size:11px">${ts}</td>
-                <td><code>${s.src_ip}</code></td>
-                <td class="country-cell" style="font-size:11px">${country}</td>
-                <td>${sensorBadge}</td>
-                <td>${protoBadge(s.protocol || 'ssh')}</td>
-                <td style="font-size:11px">${s.attack_type || '-'}${mitreBadge(s.attack_type)}</td>
-                <td>${s.dst_port || '-'}</td>
-                <td style="font-size:11px">${s.duration_display || '-'}</td>
-                <td>${s.login_attempts || 0}</td>
-                <td>${s.commands_run || 0}</td>
-                <td>${s.files_downloaded || 0}</td>
-                <td>${sevBadge(s.severity || 'low')}${mlBadge(s.is_anomaly, s.anomaly_score)}</td>
-                <td style="white-space:nowrap">
-                    <button class="btn btn-xs btn-info" onclick="viewSession('${s.session_id}')">
-                        <i class="fas fa-eye"></i>
-                    </button>
-                    <button class="btn btn-xs btn-secondary" onclick="viewAttackerProfile('${s.src_ip}')">
-                        <i class="fas fa-user-secret"></i>
-                    </button>
-                </td>
-            </tr>`;
-        }
-
-        var sessionsTable;
-
-        // WebSocket refreshes summaries; the table stays session-level, not event-level.
-        let ws = null, wsReconnectDelay = 1000;
-        let sessionsRefreshTimer = null;
-
-        function hasActiveFilters() {
-            return ['fSearch','fSeverity','fType','fProtocol','fSensor','fStart','fEnd']
-                .some(id => (document.getElementById(id).value || '').trim());
-        }
-
-        function scheduleSessionsRefresh() {
-            if (hasActiveFilters()) {
-                document.getElementById('filterStatus').textContent =
-                    'New activity received. Reset or re-apply filters to refresh.';
-                return;
-            }
-            clearTimeout(sessionsRefreshTimer);
-            sessionsRefreshTimer = setTimeout(loadSessions, 1200);
-        }
-
-        function connectWebSocket() {
-            ws = new WebSocket(WS_URL + '?token=' + encodeURIComponent(token));
-            ws.onopen  = function () { wsReconnectDelay = 1000; };
-            ws.onmessage = function (e) {
-                const msg = JSON.parse(e.data);
-                if (msg.type === 'new_event') {
-                    scheduleSessionsRefresh();
-                }
-                if (msg.type === 'enrichment_update') {
-                    const flag = countryFlag(msg.data.country_code);
-                    $('tr[data-session] .country-cell').filter(function () {
-                        return $(this).closest('tr').find('code').text() === msg.data.src_ip ||
-                               $(this).closest('tr').data('ip') === msg.data.src_ip;
-                    }).text(flag + (msg.data.country || '-'));
-                }
-            };
-            ws.onclose = function () {
-                setTimeout(connectWebSocket, wsReconnectDelay);
-                wsReconnectDelay = Math.min(wsReconnectDelay * 2, 30000);
-            };
-            ws.onerror = function () { ws.close(); };
-        }
-
-        // ── Logout helper ───────────────────────────────────────────────────────
-        const _doLogout = () => {
-            localStorage.removeItem('hd_token');
-            window.location.href = 'login.html';
-        };
-
-        $(document).ready(function () {
-            // Populate sidebar user panel from JWT
-            try {
-                const p = JSON.parse(atob(token.split('.')[1]));
-                if (p.sub) {
-                    document.getElementById('sidebarUsername').textContent = p.sub.split('@')[0];
-                    document.getElementById('sidebarFullEmail').textContent = p.sub;
-                }
-                if (p.role === 'admin') {
-                    document.getElementById('userMgmtLink').style.display = '';
-                    document.getElementById('usersNavItem').style.display = '';
-                    document.getElementById('sidebarRoleBadge').textContent = 'admin';
-                    document.getElementById('sidebarRoleBadge').className   = 'badge badge-danger mt-1';
-                } else {
-                    document.getElementById('sidebarRoleBadge').textContent = 'analyst';
-                    document.getElementById('sidebarRoleBadge').className   = 'badge badge-info mt-1';
-                }
-            } catch(e) {}
-
-            // Wire logout buttons
-            $('#logoutBtnUser').on('click', function(e) { e.preventDefault(); _doLogout(); });
-
-            sessionsTable = $("#sessionsTable").DataTable({
-                responsive: true,
-                lengthChange: true,
-                autoWidth: false,
-                order: [[1, 'desc']],
-                pageLength: 25,
-                processing: true,
-                language: { processing: '<i class="fas fa-spinner fa-spin"></i> Loading...' }
-            });
-
-            loadSessions();
-            connectWebSocket();
-            $('#fSeverity,#fType,#fProtocol,#fSensor,#fStart,#fEnd').on('change', applyFilters);
-        });
-
-        // ── Filter helpers ──────────────────────────────────────────────────────
-        function filterValues() {
-            return {
-                search:   document.getElementById('fSearch').value.trim().toLowerCase(),
-                severity: document.getElementById('fSeverity').value.toLowerCase(),
-                type:     document.getElementById('fType').value.toLowerCase(),
-                protocol: document.getElementById('fProtocol').value.toLowerCase(),
-                sensor:   document.getElementById('fSensor').value.toLowerCase(),
-                start:    document.getElementById('fStart').value,
-                end:      document.getElementById('fEnd').value,
-            };
-        }
-
-        function includesText(value, query) {
-            return String(value || '').toLowerCase().includes(query);
-        }
-
-        function matchesWords(value, query) {
-            const normalized = String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-            return String(query || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')
-                .split(/\s+/)
-                .filter(Boolean)
-                .every(part => normalized.includes(part));
-        }
-
-        function sessionMatchesFilters(s) {
-            const f = filterValues();
-            if (f.severity && String(s.severity || '').toLowerCase() !== f.severity) return false;
-            if (f.protocol && String(s.protocol || '').toLowerCase() !== f.protocol) return false;
-            if (f.sensor && String(s.sensor || '').toLowerCase() !== f.sensor) return false;
-            if (f.type && !matchesWords(s.attack_type, f.type)) return false;
-            if (f.start && (!s.start_time || new Date(s.start_time) < new Date(f.start + 'T00:00:00'))) return false;
-            if (f.end && (!s.start_time || new Date(s.start_time) > new Date(f.end + 'T23:59:59'))) return false;
-            if (f.search) {
-                const haystack = [
-                    s.session_id, s.src_ip, s.country, s.city, s.sensor,
-                    s.protocol, s.attack_type, s.severity, s.dst_port
-                ].join(' ');
-                if (!matchesWords(haystack, f.search)) return false;
-            }
-            return true;
-        }
-
-        function buildFilterQS() {
-            const params = new URLSearchParams({ limit: 100, offset: 0 });
-            const sev      = document.getElementById('fSeverity').value;
-            const type     = document.getElementById('fType').value;
-            const protocol = document.getElementById('fProtocol').value;
-            const sensor   = document.getElementById('fSensor').value;
-            const start    = document.getElementById('fStart').value;
-            const end      = document.getElementById('fEnd').value;
-            const ip       = document.getElementById('fSearch').value.trim();
-            if (sev)      params.set('severity',    sev);
-            if (type)     params.set('attack_type', type);
-            if (protocol) params.set('protocol',    protocol);
-            if (sensor)   params.set('sensor',      sensor);
-            if (start)    params.set('start',        start);
-            if (end)      params.set('end',          end);
-            if (ip && ip.match(/^\d/)) params.set('src_ip', ip);
-            else if (ip) params.set('q', ip);
-            return params.toString();
-        }
-
-        async function applyFilters() {
-            loadSessions();
-        }
-
-        function resetFilters() {
-            ['fSeverity','fType','fProtocol','fSensor','fStart','fEnd'].forEach(id => document.getElementById(id).value = '');
-            document.getElementById('fSearch').value = '';
-            document.getElementById('filterStatus').textContent = '';
-            loadSessions();
-        }
-
-        async function loadSessions() {
-            try {
-                const qs = buildFilterQS();
-                const d = await apiFetch('/api/sessions?' + qs);
-                const items = Array.isArray(d.items) ? d.items.filter(sessionMatchesFilters) : [];
-                sessionsTable.clear();
-                if (items.length > 0) {
-                    items.forEach(s => sessionsTable.row.add($(buildRow(s))[0]));
-                }
-                sessionsTable.draw();
-                document.getElementById('filterStatus').textContent = hasActiveFilters()
-                    ? `Showing ${items.length} matching sessions`
-                    : (d.total > 100 ? `Showing 100 of ${d.total} sessions` : '');
-
-                // Stats from live API
-                apiFetch('/api/dashboard/stats').then(stats => {
-                    $('#statTotalSessions').text((stats.total_sessions || 0).toLocaleString());
-                    $('#statCountries').text((stats.countries_24h || 0).toLocaleString());
-                    if (items) {
-                        const highRisk = items.filter(s => s.severity === 'high').length;
-                        $('#statHighRisk').text(highRisk);
-                        const withDur = items.filter(s => s.duration_secs);
-                        if (withDur.length) {
-                            const avg = withDur.reduce((a, s) => a + s.duration_secs, 0) / withDur.length;
-                            $('#statAvgDur').text((avg / 60).toFixed(1) + ' min');
-                        } else {
-                            $('#statAvgDur').text('-');
-                        }
-                    }
-                }).catch(() => {});
-            } catch(e) {
-                console.error('Failed to load sessions', e);
-            }
-        }
-
-        async function viewSession(sessionId) {
-            $('#sessionIdDisplay').text(sessionId);
-            // Clear and show loading state
-            $('#detailSessionId').text('Loading...');
-            $('#detailTimestamp, #detailSourceIP, #detailCountry, #detailCity, #detailISP').text('-');
-            $('#detailAttackType, #detailPort, #detailDuration, #detailEvents').text('-');
-            $('#detailEnrichment').html('<tr><td colspan="2"><i class="fas fa-spinner fa-spin"></i></td></tr>');
-            $('#detailTimeline').empty();
-            $('#detailCommands').text('');
-            $('#sessionDetailModal').modal('show');
-
-            try {
-                const d = await apiFetch('/api/sessions/' + encodeURIComponent(sessionId));
-                const s = d.session;
-
-                $('#detailSessionId').text(s.session_id);
-                $('#detailTimestamp').text(s.start_time ? new Date(s.start_time).toLocaleString() : '-');
-                $('#detailSourceIP').text(s.src_ip);
-                $('#detailCountry').text(s.country || '-');
-                $('#detailCity').text(s.city || '-');
-                $('#detailISP').text(s.isp || '-');
-                $('#detailAttackType').html((s.attack_type || '-') + mitreBadge(s.attack_type));
-                $('#detailPort').text(s.dst_port || '-');
-                $('#detailDuration').text(s.duration_display || '-');
-                $('#detailEvents').text(d.events.length);
-
-                // Enrichment card
-                const vtScore = s.vt_malicious != null
-                    ? `<span class="badge badge-${s.vt_malicious >= 3 ? 'danger' : s.vt_malicious >= 1 ? 'warning' : 'success'}">${s.vt_malicious}/${s.vt_total || '?'} malicious</span>`
-                    : '<span class="badge badge-secondary">Not checked</span>';
-                const geoStatus = s.country
-                    ? `<span class="badge badge-success">Enriched</span>`
-                    : `<span class="badge badge-secondary">${s.enrichment_status}</span>`;
-                $('#detailEnrichment').html(`
-                    <tr><th>GeoIP Location</th><td>${geoStatus}</td></tr>
-                    <tr><th>VirusTotal</th><td>${vtScore}</td></tr>
-                    <tr><th>Login Attempts</th><td>${s.login_attempts}</td></tr>
-                    <tr><th>Login Success</th><td>${s.login_success ? '<span class="badge badge-danger">YES</span>' : 'No'}</td></tr>
-                    <tr><th>Commands Run</th><td>${s.commands_run}</td></tr>
-                    <tr><th>Files Downloaded</th><td>${s.files_downloaded}</td></tr>
-                `);
-
-                // Commands & payloads
-                const cmds = d.events.filter(e => e.command_input || e.download_url);
-                if (cmds.length) {
-                    $('#detailCommands').text(cmds.map(e => e.command_input || ('DOWNLOAD: ' + e.download_url)).join('\n'));
-                } else {
-                    $('#detailCommands').text('No commands or downloads recorded.');
-                }
-
-                // Kill-chain timeline
-                const KC = {
-                    'cowrie.session.connect':      { stage: 'Reconnaissance',    cls: 'kc-recon',   icon: 'fa-satellite-dish', color: '#17a2b8' },
-                    'cowrie.login.failed':          { stage: 'Brute Force',       cls: 'kc-brute',   icon: 'fa-lock',          color: '#fd7e14' },
-                    'cowrie.login.success':         { stage: 'Initial Access',    cls: 'kc-access',  icon: 'fa-door-open',     color: '#dc3545' },
-                    'cowrie.command.input':         { stage: 'Execution',         cls: 'kc-exec',    icon: 'fa-terminal',      color: '#6610f2' },
-                    'cowrie.session.file_download': { stage: 'C2 / Delivery',    cls: 'kc-c2',      icon: 'fa-bug',           color: '#e83e8c' },
-                };
-                // Deduplicated kill chain stages bar
-                const stagesSeenOrdered = [];
-                const stagesSeen = new Set();
-                d.events.forEach(e => {
-                    const kc = KC[e.event_id];
-                    if (kc && !stagesSeen.has(kc.stage)) { stagesSeen.add(kc.stage); stagesSeenOrdered.push(kc); }
-                });
-                const kcBar = stagesSeenOrdered.map(kc =>
-                    `<span style="display:inline-flex;align-items:center;padding:4px 12px;border-radius:16px;font-size:11px;font-weight:600;margin:2px;background:rgba(0,0,0,.06);border:1px solid ${kc.color}20;color:${kc.color}">
-                        <i class="fas ${kc.icon} mr-1"></i>${kc.stage}
-                    </span>`).join('<span style="color:#ccc;margin:0 2px">→</span>');
-
-                const tlHtml = d.events.map(e => {
-                    const kc  = KC[e.event_id] || { icon: 'fa-circle', color: '#6c757d', stage: e.event_id.replace('cowrie.','') };
-                    const t   = e.timestamp ? new Date(e.timestamp).toLocaleTimeString() : '';
-                    const extra = e.username    ? `<code style="font-size:11px">${e.username}${e.password ? '/' + e.password : ''}</code>`
-                                : e.command_input ? `<code style="font-size:11px">${e.command_input.substring(0,60)}</code>`
-                                : e.download_url  ? `<a href="${e.download_url}" target="_blank" class="text-danger" style="font-size:11px"><i class="fas fa-external-link-alt"></i> ${e.download_url.substring(0,50)}</a>`
-                                : '';
-                    return `<li style="margin-bottom:6px">
-                        <i class="fas ${kc.icon}" style="color:${kc.color};margin-right:6px"></i>
-                        <span style="color:#999;font-size:11px;margin-right:6px">${t}</span>
-                        <strong style="color:${kc.color};font-size:12px">${kc.stage}</strong>
-                        ${extra ? '<span class="mx-1 text-muted">—</span>' + extra : ''}
-                    </li>`;
-                }).join('');
-
-                $('#detailTimeline').html(
-                    (kcBar ? `<div style="margin-bottom:12px;padding:8px;background:#f8f9fa;border-radius:6px">${kcBar}</div>` : '') +
-                    `<ul style="list-style:none;padding:0;margin:0">${tlHtml || '<li class="text-muted">No events recorded</li>'}</ul>`
-                );
-
-                // Store current IP for block + profile buttons
-                $('#blockIPBtn').data('ip', s.src_ip);
-                $('#attackerProfileBtn').data('ip', s.src_ip);
-
-            } catch(e) {
-                $('#detailSessionId').text('Error loading session');
-            }
-        }
-
-        function showRemediation() {
-            $('#remediationModal').modal('show');
-        }
-
-        function exportSessions(format = 'csv') {
-            apiFetch('/api/sessions?limit=500&offset=0').then(d => {
-                const items = d.items || [];
-                if (!items.length) { alert('No sessions to export.'); return; }
-                const a = document.createElement('a');
-                if (format === 'json') {
-                    a.href = 'data:application/json,' + encodeURIComponent(JSON.stringify(items, null, 2));
-                    a.download = 'sessions_export.json';
-                } else {
-                    const rows = [['Session ID','Start Time','Source IP','Country','Attack Type','Port','Duration','Login Attempts','Severity']];
-                    items.forEach(s => rows.push([
-                        s.session_id, s.start_time, s.src_ip, s.country||'',
-                        s.attack_type||'', s.dst_port||'', s.duration_display||'',
-                        s.login_attempts, s.severity
-                    ]));
-                    a.href = 'data:text/csv,' + encodeURIComponent(rows.map(r => r.join(',')).join('\n'));
-                    a.download = 'sessions_export.csv';
-                }
-                a.click();
-            }).catch(e => alert('Export failed: ' + e.message));
-        }
-
-        function viewAttackerProfile() {
-            const ip = $('#attackerProfileBtn').data('ip');
-            if (ip) window.open('attacker.html?ip=' + encodeURIComponent(ip), '_blank');
-        }
-
-        function blockIP() {
-            const ip = $('#blockIPBtn').data('ip');
-            alert('To block ' + ip + ', add it to your firewall:\n\niptables -A INPUT -s ' + ip + ' -j DROP');
-        }
-
-        function exportSession() {
-            const sid = $('#sessionIdDisplay').text();
-            apiFetch('/api/sessions/' + encodeURIComponent(sid)).then(d => {
-                const json = JSON.stringify(d, null, 2);
-                const a = document.createElement('a');
-                a.href = 'data:application/json,' + encodeURIComponent(json);
-                a.download = sid + '.json';
-                a.click();
-            });
-        }
-    </script>
 </body>
 
 </html>

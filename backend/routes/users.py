@@ -153,7 +153,14 @@ async def change_own_password(
     user.token_version += 1
     await db.commit()
     await db.refresh(user)
-    return {"changed": True, "access_token": create_access_token(user)}
+    # Bumping token_version signed out every other session; hand this one a fresh token.
+    return {
+        "changed": True,
+        "access_token": create_access_token(user),
+        "token_type": "bearer",
+        "role": user.role,
+        "expires_in": settings.access_token_minutes * 60,
+    }
 
 
 # ── admin ──────────────────────────────────────────────────────────────────

@@ -327,6 +327,7 @@ async def test_password_change_issues_new_token(client, auth):
         json={"current_password": PASSWORD, "new_password": "a-brand-new-password"},
     )
     assert r.status_code == 200
+    assert r.json()["role"] == "viewer" and r.json()["expires_in"] > 0
     new_token = r.json()["access_token"]
     assert (await client.get("/api/users/me", headers=auth("viewer"))).status_code == 401
     ok = await client.get("/api/users/me", headers={"Authorization": f"Bearer {new_token}"})
