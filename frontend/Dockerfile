@@ -1,4 +1,9 @@
-FROM nginxinc/nginx-unprivileged:stable-alpine
+FROM nginxinc/nginx-unprivileged:mainline-alpine
+
+# OS security updates on top of the base image; nginx itself still runs as uid 101.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Only the web assets are served (no Dockerfile, config or docs).
