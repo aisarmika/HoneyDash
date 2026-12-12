@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Forward a remote Cowrie honeypot's JSON log to HoneyDash.
+
+Runs on the honeypot host, tails cowrie.json and POSTs batches to
+/api/ingest/batch with the X-Sensor-Key header. Standard library only, so it
+runs on a minimal VM without pip.
+
+    export HONEYDASH_URL=https://honeydash.example.org
+    export SENSOR_API_KEY_FILE=/etc/honeydash/sensor.key   # or SENSOR_API_KEY
+    export COWRIE_LOG_PATH=/home/cowrie/cowrie/var/log/cowrie/cowrie.json
+    export SENSOR_NAME=cowrie-vps-01
+    python3 forwarder.py
+
+Delivery is at-least-once: the read position is saved only after a batch is
+accepted, and the server de-duplicates replays, so restarts and network
+outages lose nothing and double-count nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+log = logging.getLogger("honeydash-forwarder")
+
+BATCH_MAX = 200  # server accepts up to 500
+READ_CHUNK = 256 * 1024
+
+
+def env(name: str, default: str | None = None) -> str:
+    value = os.environ.get(name, default)
+    if value is None or value == "":
+        sys.exit(f"{name} is required")
+    return value
+
+
+def load_key() -> str:
+    path = os.environ.get("SENSOR_API_KEY_FILE")
+    key = Path(path).read_text().strip() if path else os.environ.get("SENSOR_API_KEY", "")
+    if len(key) < 24:
+        sys.exit("SENSOR_API_KEY (or SENSOR_API_KEY_FILE) must hold the dashboard's sensor key")
+    return key
+
+
+class Forwarder:
+    def __init__(self) -> None:
+        url = env("HONEYDASH_URL").rstrip("/")
+        if not url.startswith("https://") and os.environ.get("ALLOW_HTTP") != "1":
+            sys.exit("HONEYDASH_URL must use https:// (set ALLOW_HTTP=1 only for a local test)")
+        self.url = url + "/api/ingest/batch"
+        self.key = load_key()
+        self.sensor = env("SENSOR_NAME", "remote-cowrie")
+        self.log_path = Path(env("COWRIE_LOG_PATH"))
+        self.state_path = Path(os.environ.get("STATE_FILE", "forwarder.state.json"))
+        self.from_start = os.environ.get("FORWARD_EXISTING") == "1"
+        self.fh = None
+        self.file_id = ""
+        self.pos = 0
+        self.buffer = b""
+
+    # ── position ────────────────────────────────────────────────────────────
+    def load_state(self) -> tuple[str, int]:
+        try:
+            data = json.loads(self.state_path.read_text())
+            return data.get("file_id", ""), int(data.get("pos", 0))
+        except (OSError, ValueError):
+            return "", 0
+
+    def save_state(self) -> None:
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"file_id": self.file_id, "pos": self.pos}))
+        tmp.replace(self.state_path)
+
+    @staticmethod
+    def identity(st: os.stat_result) -> str:
+        return f"{st.st_dev}:{st.st_ino}"
+
+    def open_log(self) -> bool:
+        try:
+            fh = open(self.log_path, "rb")  # noqa: SIM115 (kept open while tailing)
+        except FileNotFoundError:
+            return False
+        st = os.fstat(fh.fileno())
+        saved_id, saved_pos = self.load_state()
+        fid = self.identity(st)
+        if saved_id == fid and saved_pos <= st.st_size:
+            pos = saved_pos
+        elif saved_id or self.from_start:
+            pos = 0  # rotated since last run, or asked to send history
+        else:
+            pos = st.st_size  # first run: only new events
+        fh.seek(pos)
+        self.fh, self.file_id, self.pos, self.buffer = fh, fid, pos, b""
+        log.info("Tailing %s from byte %d", self.log_path, pos)
+        return True
+
+    def rotated(self) -> bool:
+        try:
+            st = self.log_path.stat()
+        except FileNotFoundError:
+            return False
+        return self.identity(st) != self.file_id or st.st_size < self.pos
+
+    # ── reading and sending ─────────────────────────────────────────────────
+    def read_batch(self) -> tuple[list[dict], int]:
+        """Complete JSON lines from the current position; returns events and the new offset."""
+        events: list[dict] = []
+        pos = self.pos
+        while len(events) < BATCH_MAX:
+            if b"\n" not in self.buffer:
+                chunk = self.fh.read(READ_CHUNK)
+                if not chunk:
+                    break
+                self.buffer += chunk
+                continue
+            line, _, self.buffer = self.buffer.partition(b"\n")
+            pos += len(line) + 1
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict) and str(record.get("eventid", "")).startswith("cowrie."):
+                record["sensor"] = self.sensor
+                events.append(record)
+        return events, pos
+
+    def send(self, events: list[dict]) -> bool:
+        body = json.dumps(events).encode()
+        req = urllib.request.Request(
+            self.url,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json", "X-Sensor-Key": self.key},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 (scheme checked above)
+                result = json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403, 503):
+                log.error("Rejected by HoneyDash (%s); check SENSOR_API_KEY", exc.code)
+            else:
+                log.warning("HoneyDash returned HTTP %s", exc.code)
+            return False
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            log.warning("Cannot reach HoneyDash: %s", exc)
+            return False
+        if result.get("rejected"):
+            log.warning("%s event(s) rejected: %s", result["rejected"], result.get("errors", [])[:3])
+        return True
+
+    def run(self) -> None:
+        backoff = 2.0
+        while True:
+            if self.fh is None and not self.open_log():
+                time.sleep(5)
+                continue
+            events, new_pos = self.read_batch()
+            if events:
+                if not self.send(events):
+                    # Rewind so the same lines are re-read and resent.
+                    self.fh.seek(self.pos)
+                    self.buffer = b""
+                    time.sleep(backoff)
+                    backoff = min(backoff * 2, 300)
+                    continue
+                backoff = 2.0
+                log.info("Forwarded %d event(s)", len(events))
+            if new_pos != self.pos:
+                self.pos = new_pos
+                self.save_state()
+            if not events:
+                if self.rotated():
+                    log.info("Log rotated or truncated; reopening")
+                    self.drain_and_reopen()
+                else:
+                    time.sleep(1)
+
+    def drain_and_reopen(self) -> None:
+        # Anything written to the old file after our last read is sent first.
+        events, new_pos = self.read_batch()
+        while events:
+            if not self.send(events):
+                time.sleep(5)
+                self.fh.seek(self.pos)
+                self.buffer = b""
+            else:
+                self.pos = new_pos
+            events, new_pos = self.read_batch()
+        self.fh.close()
+        self.fh = None
+        self.file_id = ""
+        self.state_path.unlink(missing_ok=True)
+        self.from_start = True  # the new file starts after rotation: send all of it
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        Forwarder().run()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

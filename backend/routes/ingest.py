@@ -96,10 +96,10 @@ async def ingest_event(request: Request, x_sensor_key: str | None = Header(defau
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _error_text(exc)) from exc
     ev = from_ingest(data)
-    if ev is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported event")
+    if ev is None:  # valid, but a type HoneyDash does not record (e.g. cowrie.client.kex)
+        return {"accepted": 0, "ignored": 1, "duplicate": False}
     result = await store_event(ev)
-    return {"accepted": 1, "duplicate": result.event_db_id is None and ev.stored}
+    return {"accepted": 1, "ignored": 0, "duplicate": result.event_db_id is None and ev.stored}
 
 
 @router.post("/batch", status_code=202)
@@ -111,17 +111,24 @@ async def ingest_batch(request: Request, x_sensor_key: str | None = Header(defau
     if len(body) > MAX_BATCH:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"Max {MAX_BATCH} events")
 
-    accepted = rejected = 0
+    accepted = rejected = ignored = 0
     errors: list[dict[str, Any]] = []
     for index, item in enumerate(body):
         try:
             ev = from_ingest(_validate(item))
             if ev is None:
-                raise ValueError("unsupported event")
+                ignored += 1
+                continue
             await store_event(ev)
             accepted += 1
         except (ValidationError, ValueError) as exc:
             rejected += 1
             if len(errors) < 10:
                 errors.append({"index": index, "error": _error_text(exc)})
-    return {"accepted": accepted, "rejected": rejected, "total": len(body), "errors": errors}
+    return {
+        "accepted": accepted,
+        "ignored": ignored,
+        "rejected": rejected,
+        "total": len(body),
+        "errors": errors,
+    }
