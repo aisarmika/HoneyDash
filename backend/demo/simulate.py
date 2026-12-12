@@ -30,6 +30,7 @@ def main() -> None:
                         help="attack sessions per minute")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     key = os.environ.get("SENSOR_API_KEY", "")
     if not key:
