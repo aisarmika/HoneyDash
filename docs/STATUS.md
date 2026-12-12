@@ -1,13 +1,73 @@
 # HoneyDash — Project Status
 
-> **Phase 1 audit. No code was changed.** This file is the only addition.
-> Audited: `main` @ `b58585a` (48 commits) on 2026-12-13. History was rewritten afterwards
-> (secrets + co-author trailers purged), so commit IDs quoted below refer to the pre-rewrite history.
-> Method: read every backend/script file and the app's own frontend pages, built and ran the stack
-> in an isolated throwaway environment, fed it realistic Cowrie logs and a synthetic Dionaea
-> SQLite DB, and probed every API route as admin, viewer and anonymous. Details in §2.
+## Current status (2026-12-13, branch `portfolio-cleanup`)
+
+Phases 2–5 of the plan in §8 are done. Everything below the line (§0–§8) is the original
+Phase 1 audit, kept as the record of what was found; commit IDs quoted there refer to the
+history before it was rewritten.
+
+| Phase | Result | Commits |
+| --- | --- | --- |
+| P0 Safe to run | Secrets untracked, `.env.example` + `make env` generate random secrets, backend refuses default/placeholder secrets, no default admin password, hash-pinned lockfiles, compose bound to `127.0.0.1`, honeypots/GeoIP/demo as opt-in profiles, healthchecks, non-root containers, demo seed + live simulator | `f687c26` `c45d271` `8ae1037` `da38739` `03261b9` |
+| P1 Security | `require_role` on every router, viewer redaction (REST and WebSocket), token versioning, login throttling, CORS allow-list, security headers, SSRF guard, encrypted write-only notification secrets, Pydantic ingest schema with constant-time key check, CSV formula escaping; frontend escapes every value, no inline scripts, strict CSP, vendored libraries | `644a661` `d7cf153` `f648995` `c7b15e5` |
+| P2 Pipeline | One normaliser, idempotent event store, rotation-safe Cowrie tailer, Dionaea multi-login and downloads → `malware_samples`, `web.*` family for future web honeypots, gap-free timelines, MaxMind GeoLite2, VirusTotal queue (4/min + daily quota), Alembic, Redis dropped | `ce80ea6` `855a8a0` `cfb07f0` `5c006ea` |
+| P3 Tests | 94 pytest tests against PostgreSQL, no network (GeoIP/VT mocked): parsers, idempotency, collectors, enrichment, rules, full RBAC/redaction route matrix, API features, public anonymisation. Coverage 74 % | `fdea42b` `18632f2` |
+| P4 Finish or cut | Alert triage new → acknowledged → resolved with notes, port-scan rule, attacker profile page, collector status panel (replaces the non-functional honeypot-config form), one sensor forwarder, AdminLTE pruned (~120 MB, 2,300 files), dead code removed, ruff + pre-commit | `62cff2a` `83e5fc3` `33eda77` `c7b15e5` `46bed58` |
+| P5 Docs & CI | README (architecture diagram, quick start, connecting a honeypot safely, limitations, screenshots, future web honeypot), refreshed compliance checklist, GitHub Actions (ruff, tests on PostgreSQL, pip-audit, Trivy image + secret scan) | `46bed58` `7292b64` |
+
+### Audit blockers (§0) → resolution
+
+| # | Blocker | Now |
+| --- | --- | --- |
+| 1 | Backend didn't boot from a fresh build | Hash-pinned lockfile; verified from a fresh clone (below) |
+| 2 | Stored XSS from honeypot data | All rendering escaped, URLs defanged, strict CSP `script-src 'self'`; checked in a browser with hostile sample data |
+| 3 | Committed JWT secret | `.env` untracked and purged from history; startup refuses default or short secrets |
+| 4 | Default `admin`/`admin` | Random first-run password from `make env`; no fallback |
+| 5 | Real secrets in git history | History rewritten locally (filter-repo); **not pushed yet**, see "Needs from you" |
+| 6 | RBAC mostly missing | Every route has a minimum role; a test walks all routes and fails if one is unclassified |
+| 7 | Ingestion stopped at log rotation | Inode/truncation-aware tailer with saved position; tested |
+
+### How it was verified
+
+- `make test`: 94 passed. `ruff check` / `ruff format --check`: clean. ESLint (`no-undef`) over
+  `frontend/js`: clean.
+- **Fresh clone**: `git clone` → `make env` → `make demo` came up in ~90 s, seeded 10,295 events,
+  the printed admin login worked, and only the dashboard port listened (on `127.0.0.1`).
+- **Browser**: headless Firefox signed in as admin, analyst and viewer and opened every page plus
+  `public.html` (28 page loads): no console errors, no CSP violations, no failed requests; role
+  redirects correct; the viewer sees masked IPs and `[redacted]` credentials.
+- **Supply chain**: `pip-audit` on both lockfiles: no known vulnerabilities. Trivy 0.77: no fixable
+  HIGH/CRITICAL in either image; no secrets in the working tree.
+
+### Known gaps
+
+- The ML detector and the log-upload endpoint have no dedicated tests (both are exercised by the
+  demo seed and the route smoke test).
+- Reports and the public page still use Chart.js 2.9.4 from AdminLTE; the dashboard uses the
+  vendored Chart.js 4.
+- Browser sessions use bearer tokens in `localStorage` (mitigated by escaping + CSP); `HttpOnly`
+  cookies would be stronger.
+- No licence file: choose one before inviting reuse.
+
+### Needs from you
+
+1. **Approve the force-push** of the rewritten history (`main` and `portfolio-cleanup`) to the
+   public GitHub repo. Until then the old history, including the leaked values, is still public.
+   Backup bundle: `../HoneyDash-backup-before-history-rewrite-2026-12-13.bundle`.
+2. **Rotate the old sensor API key** wherever it is still used, and tell the owner of the second
+   VPS that its IP, SSH port and username were public. GitHub caches, forks and clones may keep the
+   old commits even after the force-push; GitHub Support can purge cached views.
+3. Optional: a MaxMind account for real GeoIP, a VirusTotal key, and a licence choice.
 
 ---
+
+# Phase 1 audit (original report)
+
+> Audited: `main` @ `b58585a` (48 commits) on 2026-12-13, before any change. History was rewritten
+> afterwards (secrets and co-author trailers purged), so commit IDs below refer to the old history.
+> Method: read every backend/script file and the app's own frontend pages, built and ran the stack
+> in an isolated throwaway environment, fed it realistic Cowrie logs and a synthetic Dionaea
+> SQLite DB, and probed every API route as admin, viewer and anonymous.
 
 ## 0. TL;DR
 
