@@ -1,23 +1,23 @@
 """HD_UC_02 — User management: DB-backed users with role (admin | analyst | viewer)."""
+import logging
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import bcrypt
-
-from ..auth import get_current_user
+from ..auth import get_current_user, hash_password
+from ..config import settings
 from ..database import get_db
 from ..models import User
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
-
-def _hash(plain: str) -> str:
-    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
-
 
 def _user_out(u: User) -> dict:
     return {
@@ -43,30 +43,47 @@ async def _require_admin(
 
 # ── seeder ─────────────────────────────────────────────────────────────────
 
-async def seed_admin_user(db: AsyncSession, admin_email: str, admin_password_hash: str) -> None:
-    """Create the default admin user if no users exist."""
-    count = await db.scalar(select(User).with_only_columns(
-        __import__("sqlalchemy", fromlist=["func"]).func.count(User.id)
-    ))
-    if count and count > 0:
+async def seed_admin_user(db: AsyncSession) -> None:
+    """Create the first admin account if the users table is empty.
+
+    Uses ADMIN_PASSWORD_HASH (bcrypt) or ADMIN_INITIAL_PASSWORD from the
+    environment. If neither is set, a random password is generated and
+    logged once. There is no built-in default password.
+    """
+    count = await db.scalar(select(func.count(User.id)))
+    if count:
         return
-    if not admin_password_hash:
-        admin_password_hash = _hash("admin")
-        print(
-            "[users] WARNING: ADMIN_PASSWORD_HASH is empty; seeded default "
-            "admin password as 'admin'. Change this in production.",
-            flush=True,
+
+    generated: str | None = None
+    if settings.admin_password_hash:
+        if not settings.admin_password_hash.startswith(("$2a$", "$2b$", "$2y$")):
+            raise RuntimeError("ADMIN_PASSWORD_HASH must be a bcrypt hash")
+        password_hash = settings.admin_password_hash
+    elif settings.admin_initial_password:
+        password_hash = hash_password(settings.admin_initial_password)
+    else:
+        generated = secrets.token_urlsafe(18)
+        password_hash = hash_password(generated)
+
+    db.add(
+        User(
+            email=settings.admin_email,
+            password_hash=password_hash,
+            role="admin",
+            full_name="Administrator",
+            is_active=True,
         )
-    admin = User(
-        email=admin_email,
-        password_hash=admin_password_hash,
-        role="admin",
-        full_name="Administrator",
-        is_active=True,
     )
-    db.add(admin)
     await db.commit()
-    print(f"[users] Seeded default admin: {admin_email}")
+    if generated:
+        logger.warning(
+            "Created initial admin %s with a generated password: %s "
+            "(log in and change it; set ADMIN_INITIAL_PASSWORD to choose your own)",
+            settings.admin_email,
+            generated,
+        )
+    else:
+        logger.info("Created initial admin account %s", settings.admin_email)
 
 
 # ── schemas ────────────────────────────────────────────────────────────────
@@ -110,7 +127,7 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Email already registered")
     user = User(
         email=body.email,
-        password_hash=_hash(body.password),
+        password_hash=hash_password(body.password),
         full_name=body.full_name,
         role=body.role,
     )
@@ -152,7 +169,7 @@ async def update_user(
     if body.is_active is not None:
         user.is_active = body.is_active
     if body.password:
-        user.password_hash = _hash(body.password)
+        user.password_hash = hash_password(body.password)
     await db.commit()
     await db.refresh(user)
     return _user_out(user)

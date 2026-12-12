@@ -356,6 +356,9 @@ async def _get_enrichment_data(ip: str) -> dict | None:
 async def start_log_collector():
     """Tail the Cowrie JSON log file and process new lines indefinitely."""
     path = settings.cowrie_log_path
+    if not path:
+        print("[collector] COWRIE_LOG_PATH not set; Cowrie tailer disabled")
+        return
     print(f"[collector] watching {path}")
 
     # Wait for file to exist

@@ -13,8 +13,25 @@ ACCESS_TOKEN_EXPIRE_HOURS = 8
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 
+# bcrypt only looks at the first 72 bytes and bcrypt>=5 raises on longer input.
+MAX_PASSWORD_BYTES = 72
+
+
+def hash_password(plain: str) -> str:
+    raw = plain.encode()
+    if len(raw) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode()
+
+
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode(), hashed.encode())
+    raw = plain.encode()
+    if len(raw) > MAX_PASSWORD_BYTES:
+        return False
+    try:
+        return bcrypt.checkpw(raw, hashed.encode())
+    except ValueError:
+        return False
 
 
 def create_access_token(data: dict) -> str:

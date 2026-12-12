@@ -1,10 +1,11 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .config import settings
+from .config import insecure_settings, settings
 from .database import AsyncSessionLocal, init_db
 from .routes import auth, dashboard, events, sessions, ws
 from .routes import (
@@ -29,18 +30,28 @@ from .services.log_collector import start_log_collector
 from .services.ml_detector import start_ml_scheduler
 from .services.retention import start_retention_scheduler
 
+logging.basicConfig(
+    level=settings.log_level.upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("honeydash")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    problems = insecure_settings(settings)
+    if problems:
+        for problem in problems:
+            logger.critical("Insecure configuration: %s", problem)
+        raise RuntimeError(
+            "Refusing to start with insecure configuration. "
+            "Run `python3 scripts/init_env.py` to generate a .env with random secrets."
+        )
+
     await init_db()
 
-    # Seed the admin user from settings if users table is empty
     async with AsyncSessionLocal() as db:
-        await users.seed_admin_user(
-            db,
-            admin_email=settings.admin_email,
-            admin_password_hash=settings.admin_password_hash,
-        )
+        await users.seed_admin_user(db)
         await alert_rules.seed_default_rules(db)
 
     asyncio.create_task(start_log_collector())

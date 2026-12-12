@@ -61,9 +61,10 @@ async def _fetch_virustotal(client: httpx.AsyncClient, ip: str) -> dict | None:
     if not settings.virustotal_api_key:
         return None
 
+    min_gap = 60.0 / max(settings.vt_requests_per_minute, 1)
     elapsed = time.monotonic() - _last_vt_call
-    if elapsed < settings.vt_rate_limit_seconds:
-        await asyncio.sleep(settings.vt_rate_limit_seconds - elapsed)
+    if elapsed < min_gap:
+        await asyncio.sleep(min_gap - elapsed)
 
     for attempt in range(3):
         try:
