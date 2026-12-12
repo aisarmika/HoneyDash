@@ -1,7 +1,7 @@
 """Dashboard aggregates. Viewer responses are redacted by RedactingRoute."""
 
 import logging
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Query
 from sqlalchemy import func, select, text
@@ -130,66 +130,30 @@ async def get_timeline(
     db: AsyncSession = Depends(get_db),
 ):
     now = _now_utc()
-
+    # Fixed, gap-free buckets ending with the current hour/day, oldest first.
     if range_ == "24h":
-        # 24 hourly buckets ending with the current hour, oldest first.
-        current_hour = now.replace(minute=0, second=0, microsecond=0)
-        buckets = [current_hour - timedelta(hours=23 - i) for i in range(24)]
-        result = await db.execute(
-            text(
-                """
-                SELECT DATE_TRUNC('hour', timestamp) AS bucket, COUNT(*) AS cnt
-                FROM events
-                WHERE timestamp >= :cutoff
-                  AND (:sensor = '' OR sensor = :sensor)
-                GROUP BY DATE_TRUNC('hour', timestamp)
-                """
-            ),
-            {"cutoff": buckets[0], "sensor": sensor},
-        )
-        counts = {row.bucket: row.cnt for row in result.fetchall()}
-        labels = [b.strftime("%H:00") for b in buckets]
-        data = [counts.get(b, 0) for b in buckets]
+        unit, step, count, fmt = "hour", timedelta(hours=1), 24, "%H:00"
+        current = now.replace(minute=0, second=0, microsecond=0)
+    else:
+        unit, step, count, fmt = "day", timedelta(days=1), 7 if range_ == "7d" else 30, "%b %d"
+        current = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    buckets = [current - step * (count - 1 - i) for i in range(count)]
 
-    elif range_ == "7d":
-        cutoff = now - timedelta(days=7)
-        result = await db.execute(
-            text(
-                """
-                SELECT TO_CHAR(DATE_TRUNC('day', timestamp), 'Mon DD') AS day,
-                       COUNT(*) AS cnt
-                FROM events
-                WHERE timestamp >= :cutoff
-                  AND (:sensor = '' OR sensor = :sensor)
-                GROUP BY DATE_TRUNC('day', timestamp)
-                ORDER BY DATE_TRUNC('day', timestamp)
-                """
-            ),
-            {"cutoff": cutoff, "sensor": sensor},
-        )
-        rows = result.fetchall()
-        labels = [r.day.strip() for r in rows]
-        data = [r.cnt for r in rows]
-
-    else:  # 30d
-        cutoff = now - timedelta(days=30)
-        result = await db.execute(
-            text(
-                """
-                SELECT TO_CHAR(DATE_TRUNC('week', timestamp), 'Mon DD') AS week,
-                       COUNT(*) AS cnt
-                FROM events
-                WHERE timestamp >= :cutoff
-                  AND (:sensor = '' OR sensor = :sensor)
-                GROUP BY DATE_TRUNC('week', timestamp)
-                ORDER BY DATE_TRUNC('week', timestamp)
-                """
-            ),
-            {"cutoff": cutoff, "sensor": sensor},
-        )
-        rows = result.fetchall()
-        labels = [r.week.strip() for r in rows]
-        data = [r.cnt for r in rows]
+    result = await db.execute(
+        text(
+            """
+            SELECT DATE_TRUNC(:unit, timestamp) AS bucket, COUNT(*) AS cnt
+            FROM events
+            WHERE timestamp >= :cutoff
+              AND (:sensor = '' OR sensor = :sensor)
+            GROUP BY 1
+            """
+        ),
+        {"unit": unit, "cutoff": buckets[0], "sensor": sensor},
+    )
+    counts = {row.bucket: row.cnt for row in result.fetchall()}
+    labels = [b.strftime(fmt) for b in buckets]
+    data = [counts.get(b, 0) for b in buckets]
 
     return {"range": range_, "labels": labels, "data": data}
 

@@ -56,12 +56,12 @@ def _check_key(x_sensor_key: str | None) -> None:
 async def _read_json(request: Request) -> Any:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Body too large")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Body too large")
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
         if len(body) > MAX_BODY_BYTES:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Body too large")
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Body too large")
     try:
         return json.loads(body)
     except ValueError as exc:
@@ -92,7 +92,7 @@ async def ingest_event(request: Request, x_sensor_key: str | None = Header(defau
     try:
         data = _validate(body)
     except (ValidationError, ValueError) as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _error_text(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _error_text(exc)) from exc
     ev = from_ingest(data)
     if ev is None:  # valid, but a type HoneyDash does not record (e.g. cowrie.client.kex)
         return {"accepted": 0, "ignored": 1, "duplicate": False}
@@ -107,7 +107,7 @@ async def ingest_batch(request: Request, x_sensor_key: str | None = Header(defau
     if not isinstance(body, list):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Expected a JSON array")
     if len(body) > MAX_BATCH:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"Max {MAX_BATCH} events")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Max {MAX_BATCH} events")
 
     accepted = rejected = ignored = 0
     errors: list[dict[str, Any]] = []

@@ -148,7 +148,7 @@ async def start_dionaea_collector() -> None:
 
     while True:
         try:
-            if not os.path.exists(db_path):
+            if not await asyncio.to_thread(os.path.exists, db_path):
                 if not waiting_logged:
                     logger.info("Waiting for Dionaea database at %s", db_path)
                     waiting_logged = True

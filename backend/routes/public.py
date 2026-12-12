@@ -11,7 +11,7 @@ Disable entirely with PUBLIC_DASHBOARD_ENABLED=false.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text

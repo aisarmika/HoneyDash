@@ -14,6 +14,7 @@ from ..auth import require_analyst
 from ..database import get_db
 from ..models import Event, IPEnrichment, Session
 from ..rbac import data_router
+from ..services.normalizer import utcnow
 
 router = data_router()
 
@@ -30,7 +31,7 @@ def csv_safe(value) -> str:
 
 
 def _since(days: int) -> datetime:
-    return datetime.utcnow() - timedelta(days=days)
+    return utcnow() - timedelta(days=days)
 
 
 def _all_days(since: datetime, days: int) -> list[str]:
@@ -39,7 +40,7 @@ def _all_days(since: datetime, days: int) -> list[str]:
     for i in range(days):
         d = since.date() + timedelta(days=i)
         result.append(str(d))
-    result.append(str(datetime.utcnow().date()))
+    result.append(str(utcnow().date()))
     return sorted(set(result))
 
 
@@ -110,7 +111,7 @@ async def get_summary(
         "malware_downloads": malware_downloads,
         "countries_seen": countries_seen,
         "ml_anomalies": ml_anomalies,
-        "generated_at": datetime.utcnow().isoformat(),
+        "generated_at": utcnow().isoformat(),
     }
 
 
@@ -423,7 +424,7 @@ async def export_csv(
             buf.seek(0)
 
     sensor_tag = f"_{re.sub(r'[^A-Za-z0-9._-]', '', sensor)}" if sensor else ""
-    filename = f"honeydash_events_{days}d{sensor_tag}_{datetime.utcnow().strftime('%Y%m%d')}.csv"
+    filename = f"honeydash_events_{days}d{sensor_tag}_{utcnow().strftime('%Y%m%d')}.csv"
     return StreamingResponse(
         _generate(),
         media_type="text/csv",

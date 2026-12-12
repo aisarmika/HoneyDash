@@ -18,6 +18,7 @@ outages lose nothing and double-count nothing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -83,7 +84,7 @@ class Forwarder:
 
     def open_log(self) -> bool:
         try:
-            fh = open(self.log_path, "rb")  # noqa: SIM115 (kept open while tailing)
+            fh = open(self.log_path, "rb")  # noqa: SIM115 - kept open while tailing
         except FileNotFoundError:
             return False
         st = os.fstat(fh.fileno())
@@ -132,14 +133,15 @@ class Forwarder:
 
     def send(self, events: list[dict]) -> bool:
         body = json.dumps(events).encode()
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self.url,
             data=body,
             method="POST",
             headers={"Content-Type": "application/json", "X-Sensor-Key": self.key},
         )
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 (scheme checked above)
+            # The scheme is restricted to https (or http with ALLOW_HTTP) in __init__.
+            with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
                 result = json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403, 503):
@@ -201,10 +203,8 @@ class Forwarder:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         Forwarder().run()
-    except KeyboardInterrupt:
-        pass
 
 
 if __name__ == "__main__":

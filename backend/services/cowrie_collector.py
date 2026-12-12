@@ -44,7 +44,7 @@ class CowrieTailer:
 
     async def open_current(self, saved_id: str | None, saved_pos: int, first_run: bool) -> bool:
         try:
-            fh = open(self.path, "rb")  # noqa: SIM115 - kept open while tailing
+            fh = await asyncio.to_thread(open, self.path, "rb")  # kept open while tailing
         except FileNotFoundError:
             return False
         st = os.fstat(fh.fileno())

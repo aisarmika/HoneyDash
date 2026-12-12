@@ -94,7 +94,10 @@ async def save_config(payload: NotifPayload, db: AsyncSession = Depends(get_db))
             raise HTTPException(status_code=422, detail="Telegram bot token format is invalid")
         cfg.tg_bot_token = secretbox.encrypt(payload.tg_bot_token)
 
-    server_changed = (payload.email_host, payload.email_user) != (cfg.email_host, cfg.email_user)
+    server_changed = (payload.email_host or None, payload.email_user or None) != (
+        cfg.email_host,
+        cfg.email_user,
+    )
     if "email_pass" in fields and payload.email_pass is not None:
         cfg.email_pass = secretbox.encrypt(payload.email_pass)
     elif server_changed:

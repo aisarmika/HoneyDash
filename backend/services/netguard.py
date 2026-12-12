@@ -53,6 +53,9 @@ async def check_url(url: str) -> str:
         raise UnsafeDestination("URL must start with https:// or http://")
     if parts.username or parts.password:
         raise UnsafeDestination("Credentials in the URL are not allowed")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise UnsafeDestination("Invalid port in URL") from exc
     await check_host(parts.hostname or "", port)
     return url

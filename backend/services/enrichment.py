@@ -157,9 +157,9 @@ async def enrich_geo(ip: str) -> IPEnrichment | None:
 
     if row.enrichment_status == "complete":
         await _broadcast_enrichment(row)
-    if settings.virustotal_api_key and is_public_ip(ip):
-        if row.vt_checked_at is None or row.vt_checked_at < cutoff:
-            _put_vt(("ip", ip))
+    vt_stale = row.vt_checked_at is None or row.vt_checked_at < cutoff
+    if settings.virustotal_api_key and is_public_ip(ip) and vt_stale:
+        _put_vt(("ip", ip))
     return row
 
 
