@@ -1,85 +1,102 @@
-"""Notification service: send webhook, Telegram, and email when alert rules fire."""
+"""Send alert notifications (webhook, Telegram, e-mail).
+
+All destinations are configured by an admin and checked with netguard
+before every request; redirects are not followed.
+"""
+
+from __future__ import annotations
+
 import asyncio
-import json
+import html
+import logging
+import re
 import smtplib
 import ssl
-from datetime import datetime
+from datetime import UTC, datetime
 from email.message import EmailMessage
 
 import httpx
+from sqlalchemy import select
 
 from ..database import AsyncSessionLocal
 from ..models import NotificationConfig
+from . import secretbox
+from .netguard import UnsafeDestination, check_host, check_url
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,64}$")
+SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
-async def _get_config():
+async def get_config() -> NotificationConfig | None:
     async with AsyncSessionLocal() as db:
-        from sqlalchemy import select
-        result = await db.execute(select(NotificationConfig).where(NotificationConfig.id == 1))
-        return result.scalar_one_or_none()
+        return (
+            await db.execute(select(NotificationConfig).where(NotificationConfig.id == 1))
+        ).scalar_one_or_none()
 
 
 async def send_webhook(url: str, payload: dict) -> tuple[bool, str]:
     try:
+        await check_url(url)
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
             resp = await client.post(url, json=payload)
-            body = resp.text
-            suffix = f": {body[:200]}" if body else ""
-            return resp.status_code < 400, f"HTTP {resp.status_code}{suffix}"
-    except Exception as exc:
+        return resp.status_code < 300, f"HTTP {resp.status_code}"
+    except UnsafeDestination as exc:
         return False, str(exc)
+    except httpx.HTTPError as exc:
+        return False, f"Request failed: {type(exc).__name__}"
 
 
 async def send_telegram(bot_token: str, chat_id: str, text: str) -> tuple[bool, str]:
+    if not TELEGRAM_TOKEN_RE.match(bot_token or ""):
+        return False, "Telegram bot token has an unexpected format"
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
             resp = await client.post(
                 url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
             )
-            return resp.status_code < 400, f"HTTP {resp.status_code}: {resp.text[:120]}"
-    except Exception as exc:
-        return False, str(exc)
+        return resp.status_code < 300, f"HTTP {resp.status_code}"
+    except httpx.HTTPError as exc:
+        return False, f"Request failed: {type(exc).__name__}"
 
 
-def _send_email_sync(cfg: NotificationConfig, subject: str, body: str) -> tuple[bool, str]:
+def _send_email_sync(cfg: NotificationConfig, password: str | None, subject: str, body: str):
     sender = cfg.email_user or cfg.email_to
-    if not sender:
-        return False, "Missing sender email. Set SMTP username or recipient email."
-
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = cfg.email_to
     msg["Subject"] = subject
     msg.set_content(body)
-
-    host = cfg.email_host
     port = int(cfg.email_port or 587)
     context = ssl.create_default_context()
-
     try:
         if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as smtp:
-                if cfg.email_user and cfg.email_pass:
-                    smtp.login(cfg.email_user, cfg.email_pass)
+            with smtplib.SMTP_SSL(cfg.email_host, port, timeout=15, context=context) as smtp:
+                if cfg.email_user and password:
+                    smtp.login(cfg.email_user, password)
                 smtp.send_message(msg)
         else:
-            with smtplib.SMTP(host, port, timeout=15) as smtp:
-                smtp.ehlo()
+            with smtplib.SMTP(cfg.email_host, port, timeout=15) as smtp:
                 smtp.starttls(context=context)
-                smtp.ehlo()
-                if cfg.email_user and cfg.email_pass:
-                    smtp.login(cfg.email_user, cfg.email_pass)
+                if cfg.email_user and password:
+                    smtp.login(cfg.email_user, password)
                 smtp.send_message(msg)
-        return True, f"SMTP {host}:{port} accepted message"
-    except Exception as exc:
-        return False, str(exc)
+        return True, f"SMTP {cfg.email_host}:{port} accepted the message"
+    except (smtplib.SMTPException, OSError) as exc:
+        return False, f"SMTP error: {type(exc).__name__}"
 
 
 async def send_email(cfg: NotificationConfig, subject: str, body: str) -> tuple[bool, str]:
     if not cfg.email_to or not cfg.email_host:
         return False, "Email recipient or SMTP host is missing"
-    return await asyncio.to_thread(_send_email_sync, cfg, subject, body)
+    try:
+        await check_host(cfg.email_host, int(cfg.email_port or 587))
+    except UnsafeDestination as exc:
+        return False, str(exc)
+    password = secretbox.decrypt(cfg.email_pass)
+    return await asyncio.to_thread(_send_email_sync, cfg, password, subject, body)
 
 
 async def notify_alert(
@@ -90,58 +107,56 @@ async def notify_alert(
     attack_type: str | None,
     details: str = "",
 ) -> None:
-    """Fire webhook/email for a triggered alert rule. Called from log_collector."""
-    cfg = await _get_config()
+    """Fan an alert out to every enabled channel (called for new alerts only)."""
+    cfg = await get_config()
     if not cfg:
         return
-
-    sev_order = {"low": 0, "medium": 1, "high": 2}
-    if sev_order.get(severity, 0) < sev_order.get(cfg.min_severity, 2):
+    if SEVERITY_RANK.get(severity, 0) < SEVERITY_RANK.get(cfg.min_severity, 2):
         return
 
+    now = datetime.now(UTC).isoformat()
+    attack = attack_type or "Unknown"
     payload = {
         "source": "HoneyDash",
-        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "timestamp": now,
         "rule": rule_name,
         "session_id": session_id,
         "src_ip": src_ip,
         "severity": severity,
-        "attack_type": attack_type or "Unknown",
+        "attack_type": attack,
         "details": details,
     }
 
     if cfg.webhook_enabled and cfg.webhook_url:
         ok, msg = await send_webhook(cfg.webhook_url, payload)
-        print(f"[notifier] Webhook → {cfg.webhook_url}: {msg}")
+        logger.info("Webhook notification: %s", msg)
 
-    if cfg.tg_enabled and cfg.tg_bot_token and cfg.tg_chat_id:
-        sev_label = {"high": "[HIGH]", "medium": "[MEDIUM]", "low": "[LOW]"}.get(
-            severity, "[INFO]"
+    token = secretbox.decrypt(cfg.tg_bot_token)
+    if cfg.tg_enabled and token and cfg.tg_chat_id:
+        e = html.escape
+        text = (
+            f"[{e(severity.upper())}] <b>HoneyDash alert</b>\n"
+            f"<b>Rule:</b> {e(rule_name)}\n"
+            f"<b>Source:</b> <code>{e(src_ip)}</code>\n"
+            f"<b>Attack:</b> {e(attack)}\n"
+            f"<b>Details:</b> {e(details or '-')}\n"
+            f"<b>Time:</b> {e(now)}"
         )
-        tg_text = (
-            f"{sev_label} <b>HoneyDash Alert</b>\n"
-            f"<b>Rule:</b> {rule_name}\n"
-            f"<b>IP:</b> <code>{src_ip}</code>\n"
-            f"<b>Attack:</b> {attack_type or 'Unknown'}\n"
-            f"<b>Severity:</b> {severity.upper()}\n"
-            f"<b>Time:</b> {payload['timestamp']}\n"
-            f"<b>Session:</b> <code>{session_id[:16]}...</code>"
-        )
-        ok, msg = await send_telegram(cfg.tg_bot_token, cfg.tg_chat_id, tg_text)
-        print(f"[notifier] Telegram → chat {cfg.tg_chat_id}: {msg}")
+        ok, msg = await send_telegram(token, cfg.tg_chat_id, text)
+        logger.info("Telegram notification: %s", msg)
 
     if cfg.email_enabled and cfg.email_to and cfg.email_host:
-        subject = f"HoneyDash Alert: {severity.upper()} {attack_type or 'Unknown'} from {src_ip}"
+        subject = f"HoneyDash alert: {severity.upper()} {rule_name} from {src_ip}"
         body = (
-            "HoneyDash Alert\n"
+            "HoneyDash alert\n"
             "===============\n"
-            f"Rule: {rule_name}\n"
-            f"Severity: {severity.upper()}\n"
+            f"Rule:      {rule_name}\n"
+            f"Severity:  {severity.upper()}\n"
             f"Source IP: {src_ip}\n"
-            f"Attack: {attack_type or 'Unknown'}\n"
-            f"Session: {session_id}\n"
-            f"Time: {payload['timestamp']}\n"
-            f"Details: {details or '-'}\n"
+            f"Attack:    {attack}\n"
+            f"Session:   {session_id}\n"
+            f"Details:   {details or '-'}\n"
+            f"Time:      {now}\n"
         )
         ok, msg = await send_email(cfg, subject, body)
-        print(f"[notifier] Email → {cfg.email_to}: {msg}")
+        logger.info("Email notification: %s", msg)
