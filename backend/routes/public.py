@@ -1,23 +1,34 @@
 """
-Public Viewer endpoints — HD_UC_02
+Public (unauthenticated) endpoints for the anonymised public dashboard.
 
-No authentication required. All data is anonymised:
-  - No source IPs, usernames, passwords, or command payloads
-  - Country-level geo data only
-  - Aggregate counts only for sensitive fields
+Only aggregates leave this module:
+  - no source IPs, credentials, commands, URLs or session ids
+  - location is country level (coordinates rounded to whole degrees, city omitted)
+  - recent activity is rounded to the minute and limited to attack category,
+    severity, honeypot port and country
+Disable entirely with PUBLIC_DASHBOARD_ENABLED=false.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import settings
 from ..database import get_db
 from ..models import Event, IPEnrichment, Session
+from ..services.normalizer import clean_label
 
-router = APIRouter()
+
+async def _public_enabled() -> None:
+    if not settings.public_dashboard_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+router = APIRouter(dependencies=[Depends(_public_enabled)])
 
 
 def _now_utc() -> datetime:
@@ -144,31 +155,27 @@ async def public_attack_types(db: AsyncSession = Depends(get_db)):
         .limit(5)
     )
     rows = result.fetchall()
-    return {"labels": [r.attack_type for r in rows], "data": [r.cnt for r in rows]}
+    return {"labels": [clean_label(r.attack_type) or "Other" for r in rows], "data": [r.cnt for r in rows]}
 
 
 @router.get("/map")
 async def public_map(db: AsyncSession = Depends(get_db)):
-    """Country-level markers only — no IPs."""
+    """One marker per country (rounded centroid of its sources) - never per IP."""
     result = await db.execute(
         select(
             IPEnrichment.country,
             IPEnrichment.country_code,
-            IPEnrichment.latitude,
-            IPEnrichment.longitude,
+            func.avg(IPEnrichment.latitude).label("lat"),
+            func.avg(IPEnrichment.longitude).label("lng"),
             func.count(Session.id).label("cnt"),
         )
         .join(Session, Session.src_ip == IPEnrichment.ip_address)
         .where(
             IPEnrichment.latitude.isnot(None),
             IPEnrichment.longitude.isnot(None),
+            IPEnrichment.country_code.isnot(None),
         )
-        .group_by(
-            IPEnrichment.country,
-            IPEnrichment.country_code,
-            IPEnrichment.latitude,
-            IPEnrichment.longitude,
-        )
+        .group_by(IPEnrichment.country, IPEnrichment.country_code)
         .order_by(func.count(Session.id).desc())
         .limit(100)
     )
@@ -178,8 +185,8 @@ async def public_map(db: AsyncSession = Depends(get_db)):
             {
                 "country": r.country,
                 "country_code": r.country_code,
-                "lat": r.latitude,
-                "lng": r.longitude,
+                "lat": round(float(r.lat)),
+                "lng": round(float(r.lng)),
                 "count": r.cnt,
             }
             for r in rows
@@ -210,9 +217,8 @@ async def public_hourly(db: AsyncSession = Depends(get_db)):
 @router.get("/recent-activity")
 async def public_recent_activity(db: AsyncSession = Depends(get_db)):
     """
-    Most recent 20 events — anonymised.
-    Returns: timestamp, attack_type, severity, country, city.
-    IPs, usernames, passwords, and command payloads are NEVER returned.
+    Most recent 20 events, anonymised: minute-rounded time, attack category,
+    severity, honeypot port and country. Never IPs, credentials or payloads.
     """
     cutoff = _now_utc() - timedelta(hours=24)
     result = await db.execute(
@@ -222,7 +228,6 @@ async def public_recent_activity(db: AsyncSession = Depends(get_db)):
             Event.severity,
             Event.dst_port,
             IPEnrichment.country,
-            IPEnrichment.city,
             IPEnrichment.country_code,
         )
         .outerjoin(IPEnrichment, IPEnrichment.ip_address == Event.src_ip)
@@ -234,12 +239,13 @@ async def public_recent_activity(db: AsyncSession = Depends(get_db)):
     return {
         "items": [
             {
-                "timestamp": r.timestamp.isoformat() + "Z" if r.timestamp else None,
-                "attack_type": r.attack_type or "Unknown",
-                "severity": r.severity or "low",
+                "timestamp": r.timestamp.replace(second=0, microsecond=0).isoformat() + "Z"
+                if r.timestamp
+                else None,
+                "attack_type": clean_label(r.attack_type) or "Unknown",
+                "severity": r.severity if r.severity in ("low", "medium", "high") else "low",
                 "dst_port": r.dst_port,
                 "country": r.country or "Unknown",
-                "city": r.city,
                 "country_code": r.country_code or "",
             }
             for r in rows

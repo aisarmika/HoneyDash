@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     vt_daily_quota: int = 500
     enrichment_cache_hours: int = 24
 
+    # ── Notifications ───────────────────────────────────────────────────────
+    notify_allow_private_targets: bool = False  # allow webhooks/SMTP on private IPs
+
     # ── Background jobs (disabled in tests) ─────────────────────────────────
     background_tasks_enabled: bool = True
 

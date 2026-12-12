@@ -1,21 +1,24 @@
 """Attacker profile: full per-IP aggregation — sessions, events, enrichment, stats."""
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select, text
+from fastapi import Depends, HTTPException
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import require_analyst
 from ..database import get_db
-from ..models import Event, IPEnrichment, Session
+from ..models import Alert, Event, IPEnrichment, Session
+from ..rbac import data_router
+from ..services.alerting import alert_to_dict
+from ..services.normalizer import normalize_ip
 
-router = APIRouter()
+router = data_router()
 
 
-@router.get("/{ip}")
-async def get_attacker_profile(
-    ip: str,
-    db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
-):
+@router.get("/{ip}", dependencies=[Depends(require_analyst)])
+async def get_attacker_profile(ip: str, db: AsyncSession = Depends(get_db)):
+    normalized = normalize_ip(ip)
+    if normalized is None:
+        raise HTTPException(status_code=422, detail="Not a valid IP address")
+    ip = normalized
     # ── Enrichment ──────────────────────────────────────────────────────────
     enrich_result = await db.execute(
         select(IPEnrichment).where(IPEnrichment.ip_address == ip)
@@ -41,7 +44,7 @@ async def get_attacker_profile(
     events = events_result.scalars().all()
 
     # ── Aggregate stats ──────────────────────────────────────────────────────
-    total_sessions = len(sessions)
+    total_sessions = await db.scalar(select(func.count(Session.id)).where(Session.src_ip == ip)) or 0
     total_events   = await db.scalar(
         select(func.count(Event.id)).where(Event.src_ip == ip)
     ) or 0
@@ -64,14 +67,19 @@ async def get_attacker_profile(
     attack_dist = [{"attack_type": r.attack_type or "Unknown", "count": r.cnt}
                    for r in atk_result.fetchall()]
 
-    # Max severity
-    max_sev = "low"
-    for s in sessions:
-        if s.severity == "high":
-            max_sev = "high"
-            break
-        if s.severity == "medium":
-            max_sev = "medium"
+    # Max severity across all of this IP's sessions (not just the latest 50)
+    severities = set(
+        (await db.execute(select(Session.severity).where(Session.src_ip == ip).distinct())).scalars()
+    )
+    max_sev = next((s for s in ("high", "medium", "low") if s in severities), "low")
+    if not severities and not events:
+        raise HTTPException(status_code=404, detail="No activity recorded for this IP")
+
+    alerts = (
+        await db.execute(
+            select(Alert).where(Alert.src_ip == ip).order_by(Alert.created_at.desc()).limit(50)
+        )
+    ).scalars()
 
     # Credentials tried
     creds_result = await db.execute(
@@ -118,6 +126,7 @@ async def get_attacker_profile(
             "vt_suspicious": enrich.vt_suspicious if enrich else None,
             "vt_total": enrich.vt_total if enrich else None,
             "vt_reputation": enrich.vt_reputation if enrich else None,
+            "asn": enrich.asn if enrich else None,
             "enrichment_status": enrich.enrichment_status if enrich else "pending",
         },
         "stats": {
@@ -148,4 +157,5 @@ async def get_attacker_profile(
         "credentials": credentials,
         "commands": commands,
         "downloads": downloads,
+        "alerts": [alert_to_dict(a) for a in alerts],
     }

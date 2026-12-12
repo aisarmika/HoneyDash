@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import Depends, HTTPException, Query
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import get_current_user, has_role, require_analyst
 from ..database import get_db
-from ..models import Event, IPEnrichment
+from ..models import Event, IPEnrichment, User
+from ..rbac import data_router
 
-router = APIRouter()
+router = data_router()
 
 
 def _event_to_dict(ev: Event, enrich: IPEnrichment | None) -> dict:
@@ -43,22 +44,17 @@ def _event_to_dict(ev: Event, enrich: IPEnrichment | None) -> dict:
 async def list_events(
     limit: int = Query(10, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    severity: str = Query(""),
-    src_ip: str = Query(""),
-    sensor: str = Query(""),
+    severity: str = Query("", max_length=10),
+    src_ip: str = Query("", max_length=64),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
+    if src_ip and not has_role(user, "analyst"):
+        raise HTTPException(status_code=403, detail="Filtering by IP requires the analyst role")
     q = select(Event, IPEnrichment).outerjoin(
         IPEnrichment, IPEnrichment.ip_address == Event.src_ip
     )
-    if severity:
-        q = q.where(Event.severity == severity)
-    if src_ip:
-        q = q.where(Event.src_ip == src_ip)
-    if sensor:
-        q = q.where(Event.sensor == sensor)
-
     filters = []
     if severity:
         filters.append(Event.severity == severity)
@@ -67,12 +63,9 @@ async def list_events(
     if sensor:
         filters.append(Event.sensor == sensor)
 
-    total = await db.scalar(
-        select(func.count(Event.id)).where(*filters) if filters
-        else select(func.count(Event.id))
-    )
+    total = await db.scalar(select(func.count(Event.id)).where(*filters))
 
-    q = q.order_by(Event.timestamp.desc()).limit(limit).offset(offset)
+    q = q.where(*filters).order_by(Event.timestamp.desc()).limit(limit).offset(offset)
     result = await db.execute(q)
     rows = result.fetchall()
 
@@ -85,11 +78,10 @@ async def search_events(
     q: str = Query(..., min_length=1, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
+    _user: User = Depends(require_analyst),
 ):
-    """Full-text search across src_ip, username, command_input, attack_type, download_url."""
+    """Search src_ip, username, command_input, attack_type, download_url (analysts only)."""
     term = f"%{q}%"
-    from sqlalchemy import or_
     q_stmt = (
         select(Event, IPEnrichment)
         .outerjoin(IPEnrichment, IPEnrichment.ip_address == Event.src_ip)
@@ -118,7 +110,6 @@ async def search_events(
 async def get_event(
     event_id: int,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     result = await db.execute(
         select(Event, IPEnrichment)

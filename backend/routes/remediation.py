@@ -10,15 +10,16 @@ GET /api/remediation/session/{session_id}
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
 from ..database import get_db
 from ..models import IPEnrichment, Session
+from ..rbac import data_router
 
-router = APIRouter()
+# Mounted with require_analyst in main.py: remediation context is not for viewers.
+router = data_router()
 
 # ─── Remediation library ─────────────────────────────────────────────────────
 
@@ -153,16 +154,48 @@ _DEFAULT: dict = {
 }
 
 
+_PROBE: dict = {
+    "icon": "fa-search",
+    "color": "info",
+    "description": "A service was contacted without a login or exploit attempt (scanning).",
+    "immediate": [
+        "No action needed for a single probe; watch for follow-up activity from the source",
+        "Check whether the same source probed several ports (see Port Scan alerts)",
+    ],
+    "short_term": [
+        "Make sure the probed service is not exposed on production hosts",
+        "Look up the source's reputation (AbuseIPDB, GreyNoise, VirusTotal)",
+    ],
+    "long_term": [
+        "Reduce the externally reachable attack surface (close unused ports)",
+        "Feed scanner IPs into a blocklist or threat-intel platform",
+    ],
+}
+
+
 def _get_steps(attack_type: str | None) -> dict:
-    return _LIBRARY.get(attack_type or "", _DEFAULT)
+    label = attack_type or ""
+    if label in _LIBRARY:
+        return _LIBRARY[label]
+    if label.endswith("Brute Force"):
+        service = label.removesuffix(" Brute Force") or "service"
+        entry = dict(_LIBRARY["SSH Brute Force"])
+        entry["description"] = f"Repeated credential guessing against {service} from one source."
+        return entry
+    if label == "Malware Upload":
+        return _LIBRARY["Malware Download"]
+    if label == "Web Login":
+        return _LIBRARY["SSH Login"]
+    if label.endswith("Probe") or label.endswith("Connect"):
+        return _PROBE
+    return _DEFAULT
 
 
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.get("")
 async def get_remediation_by_type(
-    attack_type: str = Query(""),
-    _user: str = Depends(get_current_user),
+    attack_type: str = Query("", max_length=64),
 ):
     """Returns remediation steps for the given attack type."""
     steps = _get_steps(attack_type)
@@ -173,7 +206,6 @@ async def get_remediation_by_type(
 async def get_remediation_for_session(
     session_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """
     Returns context-aware remediation steps for a specific session.
@@ -202,7 +234,7 @@ async def get_remediation_for_session(
         context_alerts.append({
             "level": "critical",
             "icon": "fa-radiation-alt",
-            "message": "CRITICAL: Attacker gained successful SSH access. Immediate containment required.",
+            "message": "CRITICAL: attacker logged in successfully. Contain immediately.",
         })
 
     if (sess.files_downloaded or 0) > 0:

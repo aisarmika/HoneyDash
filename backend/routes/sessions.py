@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime
+
+from fastapi import Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from ..auth import get_current_user
+from ..auth import get_current_user, has_role
 from ..database import get_db
-from ..models import Event, IPEnrichment, Session
+from ..models import Event, IPEnrichment, Session, User
+from ..rbac import data_router
 
-router = APIRouter()
+router = data_router()
 
 
 def _duration_display(secs: float | None) -> str:
@@ -61,18 +63,20 @@ def _session_to_dict(sess: Session, enrich: IPEnrichment | None) -> dict:
 async def list_sessions(
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    severity: str = Query(""),
-    attack_type: str = Query(""),
-    protocol: str = Query(""),
-    sensor: str = Query(""),
-    src_ip: str = Query(""),
-    search: str = Query("", alias="q"),
-    start: str = Query(""),   # ISO date string e.g. 2025-01-01
-    end: str = Query(""),     # ISO date string e.g. 2025-12-31
+    severity: str = Query("", max_length=10),
+    attack_type: str = Query("", max_length=64),
+    protocol: str = Query("", max_length=20),
+    sensor: str = Query("", max_length=64),
+    src_ip: str = Query("", max_length=64),
+    search: str = Query("", alias="q", max_length=200),
+    start: str = Query(""),  # ISO date, e.g. 2025-01-01
+    end: str = Query(""),  # ISO date, e.g. 2025-12-31
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
-    from datetime import datetime as _dt
+    analyst = has_role(user, "analyst")
+    if src_ip and not analyst:
+        raise HTTPException(status_code=403, detail="Filtering by IP requires the analyst role")
     query = select(Session, IPEnrichment).outerjoin(
         IPEnrichment, IPEnrichment.ip_address == Session.src_ip
     )
@@ -89,41 +93,34 @@ async def list_sessions(
         filters.append(Session.src_ip.ilike(f"%{src_ip}%"))
     if search:
         like = f"%{search}%"
-        matching_event_sessions = select(Event.session_id).where(
-            or_(
-                Event.event_id.ilike(like),
-                Event.username.ilike(like),
-                Event.command_input.ilike(like),
-                Event.download_url.ilike(like),
+        clauses = [
+            Session.session_id.ilike(like),
+            Session.sensor.ilike(like),
+            Session.protocol.ilike(like),
+            Session.attack_type.ilike(like),
+        ]
+        if analyst:  # viewers must not be able to probe redacted content via search
+            matching_event_sessions = select(Event.session_id).where(
+                or_(
+                    Event.event_id.ilike(like),
+                    Event.username.ilike(like),
+                    Event.command_input.ilike(like),
+                    Event.download_url.ilike(like),
+                )
             )
-        )
-        filters.append(
-            or_(
-                Session.session_id.ilike(like),
-                Session.src_ip.ilike(like),
-                Session.sensor.ilike(like),
-                Session.protocol.ilike(like),
-                Session.attack_type.ilike(like),
-                Session.session_id.in_(matching_event_sessions),
-            )
-        )
-    if start:
-        try:
-            filters.append(Session.start_time >= _dt.fromisoformat(start))
-        except ValueError:
-            pass
-    if end:
-        try:
-            filters.append(Session.start_time <= _dt.fromisoformat(end + "T23:59:59"))
-        except ValueError:
-            pass
+            clauses += [Session.src_ip.ilike(like), Session.session_id.in_(matching_event_sessions)]
+        filters.append(or_(*clauses))
+    try:
+        if start:
+            filters.append(Session.start_time >= datetime.fromisoformat(start))
+        if end:
+            filters.append(Session.start_time <= datetime.fromisoformat(end + "T23:59:59"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="start/end must be YYYY-MM-DD") from exc
     if filters:
         query = query.where(*filters)
 
-    total = await db.scalar(
-        select(func.count(Session.id)).where(*filters) if filters
-        else select(func.count(Session.id))
-    )
+    total = await db.scalar(select(func.count(Session.id)).where(*filters))
 
     query = query.order_by(Session.start_time.desc()).limit(limit).offset(offset)
     result = await db.execute(query)
@@ -137,7 +134,6 @@ async def list_sessions(
 async def get_session(
     session_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     result = await db.execute(
         select(Session, IPEnrichment)

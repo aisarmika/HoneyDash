@@ -1,47 +1,76 @@
+"""WebSocket fan-out with per-role redaction."""
+
+from __future__ import annotations
+
 import asyncio
 import json
-from datetime import datetime, timezone
-from typing import Set
+import logging
+import time
+from dataclasses import dataclass
 
 from fastapi import WebSocket
+
+from ..rbac import redact_for
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(eq=False)
+class Client:
+    ws: WebSocket
+    role: str
+    expires_at: float  # unix time when the token expires
 
 
 class ConnectionManager:
     def __init__(self):
-        self.active: Set[WebSocket] = set()
+        self.active: set[Client] = set()
 
-    async def connect(self, ws: WebSocket):
-        await ws.accept()
-        self.active.add(ws)
+    def add(self, client: Client) -> None:
+        self.active.add(client)
 
-    def disconnect(self, ws: WebSocket):
-        self.active.discard(ws)
+    def remove(self, client: Client) -> None:
+        self.active.discard(client)
 
-    async def broadcast(self, message: dict):
+    async def broadcast(self, message: dict) -> None:
         if not self.active:
             return
-        data = json.dumps(message, default=str)
-        dead = set()
-        for ws in list(self.active):
+        now = time.time()
+        encoded: dict[str, str] = {}
+        dead: list[Client] = []
+        for client in list(self.active):
+            if client.expires_at <= now:
+                dead.append(client)
+                try:
+                    await client.ws.close(code=4401)
+                except Exception:
+                    pass
+                continue
+            if client.role not in encoded:
+                encoded[client.role] = json.dumps(redact_for(client.role, message), default=str)
             try:
-                await ws.send_text(data)
+                await client.ws.send_text(encoded[client.role])
             except Exception:
-                dead.add(ws)
-        self.active -= dead
+                dead.append(client)
+        for client in dead:
+            self.active.discard(client)
 
 
 manager = ConnectionManager()
 
 
-async def start_stats_broadcaster():
-    """Broadcast aggregate stats to all WebSocket clients every 30 seconds."""
+async def start_stats_broadcaster() -> None:
+    """Push aggregate stats to connected clients every 30 seconds."""
+    from ..database import AsyncSessionLocal
+    from ..routes.dashboard import compute_stats
+
     while True:
         await asyncio.sleep(30)
+        if not manager.active:
+            continue
         try:
-            from ..database import AsyncSessionLocal
-            from ..routes.dashboard import compute_stats
             async with AsyncSessionLocal() as db:
                 stats = await compute_stats(db)
             await manager.broadcast({"type": "stats_update", "data": stats})
-        except Exception as exc:
-            print(f"[broadcaster] stats broadcast error: {exc}")
+        except Exception:
+            logger.exception("Stats broadcast failed")

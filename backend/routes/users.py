@@ -1,23 +1,35 @@
-"""HD_UC_02 — User management: DB-backed users with role (admin | analyst | viewer)."""
+"""User management (admin only) and self-service endpoints."""
+
+from __future__ import annotations
+
 import logging
+import re
 import secrets
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user, hash_password
+from ..auth import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    password_problem,
+    require_admin,
+    verify_password,
+)
 from ..config import settings
 from ..database import get_db
 from ..models import User
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter()
 
+Role = Literal["admin", "analyst", "viewer"]
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+$")
 
-# ── helpers ────────────────────────────────────────────────────────────────
 
 def _user_out(u: User) -> dict:
     return {
@@ -26,22 +38,18 @@ def _user_out(u: User) -> dict:
         "full_name": u.full_name,
         "role": u.role,
         "is_active": u.is_active,
-        "created_at": u.created_at.isoformat() if u.created_at else None,
+        "created_at": u.created_at.isoformat() + "Z" if u.created_at else None,
     }
 
 
-async def _require_admin(
-    db: AsyncSession = Depends(get_db),
-    email: str = Depends(get_current_user),
-) -> User:
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
-    if not user or user.role != "admin":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
-    return user
+def _check_password(plain: str) -> None:
+    problem = password_problem(plain)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
 
 
 # ── seeder ─────────────────────────────────────────────────────────────────
+
 
 async def seed_admin_user(db: AsyncSession) -> None:
     """Create the first admin account if the users table is empty.
@@ -50,8 +58,7 @@ async def seed_admin_user(db: AsyncSession) -> None:
     environment. If neither is set, a random password is generated and
     logged once. There is no built-in default password.
     """
-    count = await db.scalar(select(func.count(User.id)))
-    if count:
+    if await db.scalar(select(func.count(User.id))):
         return
 
     generated: str | None = None
@@ -65,9 +72,10 @@ async def seed_admin_user(db: AsyncSession) -> None:
         generated = secrets.token_urlsafe(18)
         password_hash = hash_password(generated)
 
+    email = settings.admin_email.strip().lower()
     db.add(
         User(
-            email=settings.admin_email,
+            email=email,
             password_hash=password_hash,
             role="admin",
             full_name="Administrator",
@@ -79,51 +87,88 @@ async def seed_admin_user(db: AsyncSession) -> None:
         logger.warning(
             "Created initial admin %s with a generated password: %s "
             "(log in and change it; set ADMIN_INITIAL_PASSWORD to choose your own)",
-            settings.admin_email,
+            email,
             generated,
         )
     else:
-        logger.info("Created initial admin account %s", settings.admin_email)
+        logger.info("Created initial admin account %s", email)
 
 
 # ── schemas ────────────────────────────────────────────────────────────────
 
+
 class CreateUserRequest(BaseModel):
-    email: str
-    password: str
-    full_name: str | None = None
-    role: str = "analyst"
+    email: str = Field(max_length=255)
+    password: str = Field(max_length=256)
+    full_name: str | None = Field(None, max_length=255)
+    role: Role = "analyst"
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not _EMAIL_RE.match(v):
+            raise ValueError("invalid email address")
+        return v
 
 
 class UpdateUserRequest(BaseModel):
-    full_name: str | None = None
-    role: str | None = None
+    full_name: str | None = Field(None, max_length=255)
+    role: Role | None = None
     is_active: bool | None = None
-    password: str | None = None
+    password: str | None = Field(None, max_length=256)
 
 
-# ── routes ─────────────────────────────────────────────────────────────────
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
 
-@router.get("")
-async def list_users(
+
+async def _other_active_admins(db: AsyncSession, exclude_id: int) -> int:
+    return await db.scalar(
+        select(func.count(User.id)).where(
+            User.role == "admin", User.is_active.is_(True), User.id != exclude_id
+        )
+    )
+
+
+# ── self-service ───────────────────────────────────────────────────────────
+
+
+@router.get("/me")
+async def get_me(user: User = Depends(get_current_user)):
+    return _user_out(user)
+
+
+@router.post("/me/password")
+async def change_own_password(
+    body: ChangePasswordRequest,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(_require_admin),
+    user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(User).order_by(User.created_at))
-    users = result.scalars().all()
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    _check_password(body.new_password)
+    user.password_hash = hash_password(body.new_password)
+    user.token_version += 1
+    await db.commit()
+    await db.refresh(user)
+    return {"changed": True, "access_token": create_access_token(user)}
+
+
+# ── admin ──────────────────────────────────────────────────────────────────
+
+
+@router.get("", dependencies=[Depends(require_admin)])
+async def list_users(db: AsyncSession = Depends(get_db)):
+    users = (await db.execute(select(User).order_by(User.created_at))).scalars().all()
     return [_user_out(u) for u in users]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
-async def create_user(
-    body: CreateUserRequest,
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(_require_admin),
-):
-    if body.role not in ("admin", "analyst", "viewer"):
-        raise HTTPException(status_code=400, detail="role must be admin, analyst, or viewer")
-    existing = await db.scalar(select(User).where(User.email == body.email))
-    if existing:
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
+async def create_user(body: CreateUserRequest, db: AsyncSession = Depends(get_db)):
+    _check_password(body.password)
+    if await db.scalar(select(User).where(func.lower(User.email) == body.email)):
         raise HTTPException(status_code=409, detail="Email already registered")
     user = User(
         email=body.email,
@@ -137,41 +182,36 @@ async def create_user(
     return _user_out(user)
 
 
-@router.get("/me")
-async def get_me(
-    db: AsyncSession = Depends(get_db),
-    email: str = Depends(get_current_user),
-):
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    return _user_out(user)
-
-
 @router.put("/{user_id}")
 async def update_user(
     user_id: int,
     body: UpdateUserRequest,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(_require_admin),
+    admin: User = Depends(require_admin),
 ):
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    loses_admin = (body.role is not None and body.role != "admin") or body.is_active is False
+    if user.role == "admin" and loses_admin and not await _other_active_admins(db, user.id):
+        raise HTTPException(status_code=400, detail="Cannot remove the last active admin")
+
+    revoke = False
     if body.full_name is not None:
         user.full_name = body.full_name
-    if body.role is not None:
-        if body.role not in ("admin", "analyst", "viewer"):
-            raise HTTPException(status_code=400, detail="Invalid role")
-        user.role = body.role
-    if body.is_active is not None:
-        user.is_active = body.is_active
+    if body.role is not None and body.role != user.role:
+        user.role, revoke = body.role, True
+    if body.is_active is not None and body.is_active != user.is_active:
+        user.is_active, revoke = body.is_active, True
     if body.password:
-        user.password_hash = hash_password(body.password)
+        _check_password(body.password)
+        user.password_hash, revoke = hash_password(body.password), True
+    if revoke:
+        user.token_version += 1
     await db.commit()
     await db.refresh(user)
+    logger.info("Admin %s updated user %s", admin.email, user.email)
     return _user_out(user)
 
 
@@ -179,12 +219,11 @@ async def update_user(
 async def delete_user(
     user_id: int,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(_require_admin),
+    admin: User = Depends(require_admin),
 ):
     if user_id == admin.id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     await db.delete(user)

@@ -1,18 +1,31 @@
 """HD_UC_10 — Reports: aggregated analytics endpoints + CSV export."""
 import csv
 import io
+import re
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import require_analyst
 from ..database import get_db
-from ..models import Event, IPEnrichment, Session, User
+from ..models import Event, IPEnrichment, Session
+from ..rbac import data_router
 
-router = APIRouter()
+router = data_router()
+
+_SENSOR_PARAM = Query("", max_length=64)
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value) -> str:
+    """Neutralise spreadsheet formula injection (captured data is attacker-controlled)."""
+    text_value = "" if value is None else str(value)
+    if text_value.startswith(_FORMULA_PREFIXES):
+        return "'" + text_value
+    return text_value
 
 
 def _since(days: int) -> datetime:
@@ -29,16 +42,6 @@ def _all_days(since: datetime, days: int) -> list[str]:
     return sorted(set(result))
 
 
-def _sensor_clause_ev(sensor: str) -> str:
-    """SQL fragment for event-level sensor filtering (raw text queries)."""
-    return "AND ev.sensor = :sensor" if sensor else ""
-
-
-def _sensor_clause(sensor: str, alias: str = "events") -> str:
-    """SQL fragment for sensor filtering (raw text queries, configurable alias)."""
-    return f"AND {alias}.sensor = :sensor" if sensor else ""
-
-
 # ---------------------------------------------------------------------------
 # Summary KPIs
 # ---------------------------------------------------------------------------
@@ -46,9 +49,8 @@ def _sensor_clause(sensor: str, alias: str = "events") -> str:
 @router.get("/summary")
 async def get_summary(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
 
@@ -113,9 +115,8 @@ async def get_summary(
 @router.get("/timeline")
 async def get_timeline(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
     sensor_sql = "AND sensor = :sensor" if sensor else ""
@@ -145,9 +146,8 @@ async def get_timeline(
 @router.get("/attack-types")
 async def get_attack_types(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
 
@@ -181,9 +181,8 @@ async def get_attack_types(
 @router.get("/severity-trend")
 async def get_severity_trend(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
     sensor_sql = "AND sensor = :sensor" if sensor else ""
@@ -232,9 +231,8 @@ async def get_severity_trend(
 @router.get("/top-attackers")
 async def get_top_attackers(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
     sensor_sql = "AND s.sensor = :sensor" if sensor else ""
@@ -247,7 +245,6 @@ async def get_top_attackers(
                            WHEN 'high'   THEN 3
                            WHEN 'medium' THEN 2
                            ELSE 1 END)                 AS sev_order,
-                   MAX(s.severity)                     AS max_severity,
                    e.country,
                    e.country_code
             FROM sessions s
@@ -267,7 +264,7 @@ async def get_top_attackers(
             "rank": i + 1,
             "ip": r.src_ip,
             "count": r.session_count,
-            "severity": r.max_severity or "low",
+            "severity": {3: "high", 2: "medium"}.get(r.sev_order, "low"),
             "country": r.country or "Unknown",
             "country_code": (r.country_code or "").lower(),
         }
@@ -283,9 +280,8 @@ async def get_top_attackers(
 @router.get("/top-countries")
 async def get_top_countries(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     since = _since(days)
     sensor_sql = "AND s.sensor = :sensor" if sensor else ""
@@ -333,15 +329,11 @@ async def get_top_countries(
 @router.get("/export/csv")
 async def export_csv(
     days: int = Query(7, ge=1, le=365),
-    sensor: str = Query(""),
+    sensor: str = _SENSOR_PARAM,
     db: AsyncSession = Depends(get_db),
-    email: str = Depends(get_current_user),
+    _user=Depends(require_analyst),
 ):
-    # CSV contains captured passwords/credentials — restrict to analyst/admin only
-    from sqlalchemy import select as _select
-    _u = await db.scalar(_select(User).where(User.email == email))
-    if not _u or _u.role == "viewer":
-        raise HTTPException(status_code=403, detail="Analyst or Admin role required to export data")
+    # The CSV contains captured credentials and commands: analysts/admins only.
     since = _since(days)
     sensor_sql = "AND ev.sensor = :sensor" if sensor else ""
 
@@ -383,25 +375,32 @@ async def export_csv(
         buf.seek(0)
 
         for row in rows:
-            writer.writerow([
-                row.timestamp.isoformat() if row.timestamp else "",
-                row.src_ip or "",
-                row.sensor or "",
-                row.country or "",
-                row.city or "",
-                row.event_id or "",
-                row.attack_type or "",
-                row.severity or "",
-                row.username or "",
-                row.password or "",
-                row.command_input or "",
-                row.download_url or "",
-            ])
+            writer.writerow(
+                [
+                    row.timestamp.isoformat() if row.timestamp else "",
+                    *(
+                        csv_safe(v)
+                        for v in (
+                            row.src_ip,
+                            row.sensor,
+                            row.country,
+                            row.city,
+                            row.event_id,
+                            row.attack_type,
+                            row.severity,
+                            row.username,
+                            row.password,
+                            row.command_input,
+                            row.download_url,
+                        )
+                    ),
+                ]
+            )
             yield buf.getvalue()
             buf.truncate(0)
             buf.seek(0)
 
-    sensor_tag = f"_{sensor}" if sensor else ""
+    sensor_tag = f"_{re.sub(r'[^A-Za-z0-9._-]', '', sensor)}" if sensor else ""
     filename = f"honeydash_events_{days}d{sensor_tag}_{datetime.utcnow().strftime('%Y%m%d')}.csv"
     return StreamingResponse(
         _generate(),

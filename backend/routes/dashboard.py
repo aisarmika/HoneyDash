@@ -1,14 +1,25 @@
+"""Dashboard aggregates. Viewer responses are redacted by RedactingRoute."""
+
+import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import Depends, Query
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import require_analyst
 from ..database import get_db
-from ..models import Event, IPEnrichment, Session
+from ..models import Alert, Event, IPEnrichment, Session
+from ..rbac import data_router
 
-router = APIRouter()
+logger = logging.getLogger(__name__)
+router = data_router()
+
+# Highest severity in a group (plain MAX() would compare the strings alphabetically).
+_MAX_SEVERITY = (
+    "(ARRAY['low','medium','high'])"
+    "[MAX(CASE {col} WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)]"
+)
 
 
 def _now_utc() -> datetime:
@@ -35,11 +46,9 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
         high_sev_q = high_sev_q.where(Event.sensor == sensor)
     high_sev = await db.scalar(high_sev_q)
 
-    alerts_q = select(func.count(Session.id)).where(
-        Session.start_time >= cutoff, Session.severity == "high"
-    )
+    alerts_q = select(func.count(Alert.id)).where(Alert.status != "resolved")
     if sensor:
-        alerts_q = alerts_q.where(Session.sensor == sensor)
+        alerts_q = alerts_q.where(Alert.sensor == sensor)
     alerts = await db.scalar(alerts_q)
 
     total_sessions_q = select(func.count(Session.id))
@@ -84,19 +93,18 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
         brute_q = brute_q.where(Session.sensor == sensor)
     brute_force = await db.scalar(brute_q)
 
-    active_q = select(func.count(Session.id)).where(Session.end_time.is_(None))
+    # Dionaea connections never send a "closed" event, so only count recent ones.
+    active_q = select(func.count(Session.id)).where(
+        Session.end_time.is_(None), Session.start_time >= _now_utc() - timedelta(minutes=30)
+    )
     if sensor:
         active_q = active_q.where(Session.sensor == sensor)
     active_sessions = await db.scalar(active_q)
 
-    # ML anomalies (graceful fallback if column not yet migrated)
-    try:
-        ml_q = select(func.count(Session.id)).where(Session.is_anomaly == True)  # noqa: E712
-        if sensor:
-            ml_q = ml_q.where(Session.sensor == sensor)
-        ml_anomalies = await db.scalar(ml_q)
-    except Exception:
-        ml_anomalies = 0
+    ml_q = select(func.count(Session.id)).where(Session.is_anomaly.is_(True))
+    if sensor:
+        ml_q = ml_q.where(Session.sensor == sensor)
+    ml_anomalies = await db.scalar(ml_q)
 
     return {
         "total_attacks_24h": total or 0,
@@ -117,46 +125,41 @@ async def compute_stats(db: AsyncSession, sensor: str = "") -> dict:
 
 @router.get("/stats")
 async def get_stats(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     return await compute_stats(db, sensor=sensor)
 
 
 @router.get("/timeline")
 async def get_timeline(
-    range: str = Query("24h", pattern="^(24h|7d|30d)$"),
-    sensor: str = Query(""),
+    range_: str = Query("24h", alias="range", pattern="^(24h|7d|30d)$"),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     now = _now_utc()
 
-    if range == "24h":
-        cutoff = now - timedelta(hours=24)
+    if range_ == "24h":
+        # 24 hourly buckets ending with the current hour, oldest first.
+        current_hour = now.replace(minute=0, second=0, microsecond=0)
+        buckets = [current_hour - timedelta(hours=23 - i) for i in range(24)]
         result = await db.execute(
             text(
                 """
-                SELECT TO_CHAR(DATE_TRUNC('hour', timestamp), 'HH24:00') AS bucket,
-                       COUNT(*) AS cnt
+                SELECT DATE_TRUNC('hour', timestamp) AS bucket, COUNT(*) AS cnt
                 FROM events
                 WHERE timestamp >= :cutoff
                   AND (:sensor = '' OR sensor = :sensor)
                 GROUP BY DATE_TRUNC('hour', timestamp)
-                ORDER BY DATE_TRUNC('hour', timestamp)
                 """
             ),
-            {"cutoff": cutoff, "sensor": sensor},
+            {"cutoff": buckets[0], "sensor": sensor},
         )
-        rows = result.fetchall()
-        slots = {f"{h:02d}:00": 0 for h in range(24)}
-        for row in rows:
-            slots[row.bucket] = slots.get(row.bucket, 0) + row.cnt
-        labels = list(slots.keys())
-        data = list(slots.values())
+        counts = {row.bucket: row.cnt for row in result.fetchall()}
+        labels = [b.strftime("%H:00") for b in buckets]
+        data = [counts.get(b, 0) for b in buckets]
 
-    elif range == "7d":
+    elif range_ == "7d":
         cutoff = now - timedelta(days=7)
         result = await db.execute(
             text(
@@ -196,14 +199,13 @@ async def get_timeline(
         labels = [r.week.strip() for r in rows]
         data = [r.cnt for r in rows]
 
-    return {"range": range, "labels": labels, "data": data}
+    return {"range": range_, "labels": labels, "data": data}
 
 
 @router.get("/attack-types")
 async def get_attack_types(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     cutoff = _now_utc() - timedelta(hours=24)
     q = select(Event.attack_type, func.count(Event.id).label("cnt")).where(
@@ -220,9 +222,8 @@ async def get_attack_types(
 @router.get("/severity-trend")
 async def get_severity_trend(
     days: int = Query(7, ge=1, le=30),
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Stacked bar data: high/medium/low counts per day over the last N days."""
     cutoff = _now_utc() - timedelta(days=days)
@@ -263,9 +264,8 @@ async def get_severity_trend(
 
 @router.get("/top-ports")
 async def get_top_ports(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Top 10 targeted ports in last 24 h."""
     cutoff = _now_utc() - timedelta(hours=24)
@@ -282,9 +282,8 @@ async def get_top_ports(
 
 @router.get("/hourly")
 async def get_hourly(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     cutoff = _now_utc() - timedelta(hours=24)
     result = await db.execute(
@@ -309,9 +308,8 @@ async def get_hourly(
 
 @router.get("/top-attackers")
 async def get_top_attackers(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     cutoff = _now_utc() - timedelta(hours=24)
     result = await db.execute(
@@ -319,7 +317,7 @@ async def get_top_attackers(
             """
             SELECT e.src_ip,
                    COUNT(*) AS cnt,
-                   MAX(e.severity) AS severity,
+                   (ARRAY['low','medium','high'])[MAX(CASE e.severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)] AS severity,
                    MAX(ie.country) AS country,
                    MAX(ie.country_code) AS country_code,
                    MODE() WITHIN GROUP (ORDER BY e.protocol) AS top_protocol
@@ -350,11 +348,10 @@ async def get_top_attackers(
     }
 
 
-@router.get("/top-credentials")
+@router.get("/top-credentials", dependencies=[Depends(require_analyst)])
 async def get_top_credentials(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     cutoff = _now_utc() - timedelta(hours=24)
     u_q = select(Event.username, func.count(Event.id).label("cnt")).where(
@@ -386,9 +383,8 @@ async def get_top_credentials(
 @router.get("/heatmap")
 async def get_heatmap(
     days: int = Query(7, ge=1, le=90),
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Country × hour attack heatmap. Returns top 10 countries and count per hour (0-23)."""
     cutoff = _now_utc() - timedelta(days=days)
@@ -432,9 +428,8 @@ async def get_heatmap(
 
 @router.get("/map")
 async def get_map(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     q = (
         select(
@@ -480,9 +475,8 @@ async def get_map(
 
 @router.get("/protocol-stats")
 async def get_protocol_stats(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Protocol breakdown for the last 24 h (SSH, HTTP, SMB, FTP, MySQL …)."""
     cutoff = _now_utc() - timedelta(hours=24)
@@ -502,9 +496,8 @@ async def get_protocol_stats(
 
 @router.get("/malware-recent")
 async def get_malware_recent(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """10 most-recently seen malware samples (Dionaea captures)."""
     from ..models import MalwareSample
@@ -543,7 +536,6 @@ async def get_malware_recent(
 @router.get("/sensors")
 async def get_sensors(
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Sensor health: last-seen time and 24 h event count per sensor name."""
     cutoff_online = _now_utc() - timedelta(minutes=5)
@@ -607,9 +599,8 @@ async def get_sensors(
 
 @router.get("/ml-stats")
 async def get_ml_stats(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """ML anomaly detection statistics."""
     try:
@@ -655,6 +646,7 @@ async def get_ml_stats(
             "top_anomalies": top_anomalies,
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {
             "anomaly_count": 0,
             "anomaly_rate": 0.0,
@@ -665,9 +657,8 @@ async def get_ml_stats(
 
 @router.get("/unique-attackers")
 async def unique_attackers(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Return unique attacker IPs per day for the last 14 days."""
     try:
@@ -689,14 +680,14 @@ async def unique_attackers(
             "data":   [r.cnt for r in rows],
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {"labels": [], "data": []}
 
 
 @router.get("/login-breakdown")
 async def login_breakdown(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Return daily login attempts vs successes for the last 7 days."""
     try:
@@ -720,14 +711,14 @@ async def login_breakdown(
             "successes": [r.successes for r in rows],
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {"labels": [], "attempts": [], "successes": []}
 
 
 @router.get("/cowrie-deep")
 async def get_cowrie_deep(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Cowrie SSH session, command, and login details for the deep-dive card."""
     try:
@@ -864,6 +855,7 @@ async def get_cowrie_deep(
             "hourly": {"labels": [f"{h:02d}:00" for h in range(24)], "data": hourly_slots},
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {
             "commands": [],
             "duration": {"labels": ["<1m", "1-5m", "5-15m", "15m+"], "data": [0, 0, 0, 0]},
@@ -875,9 +867,8 @@ async def get_cowrie_deep(
 
 @router.get("/dionaea-deep")
 async def get_dionaea_deep(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Deep Dionaea/malware stats for the expanded dashboard tab."""
     from ..models import MalwareSample
@@ -1088,7 +1079,8 @@ async def get_dionaea_deep(
                 for r in top_source_rows
             ],
         }
-    except Exception as e:
+    except Exception:
+        logger.exception("Dashboard query failed")
         return {"total": 0, "unique_files": 0, "unique_ips": 0, "vt_detected": 0, "vt_rate": 0,
                 "timeline": {"labels": [], "data": []}, "protocol": {"labels": [], "data": []},
                 "service": {"labels": [], "data": []}, "file_types": {"labels": [], "data": []},
@@ -1099,9 +1091,8 @@ async def get_dionaea_deep(
 
 @router.get("/top-isps")
 async def get_top_isps(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Top 10 ISPs/organisations by attack count (7 day window)."""
     try:
@@ -1127,14 +1118,14 @@ async def get_top_isps(
             ]
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {"isps": []}
 
 
 @router.get("/geographic-intel")
 async def get_geographic_intel(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Country-level attack intelligence for the geographic intelligence card."""
     try:
@@ -1205,14 +1196,14 @@ async def get_geographic_intel(
             },
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {"countries": [], "bar": {"labels": [], "data": []}}
 
 
 @router.get("/remote-deep")
 async def get_remote_deep(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Analyst summary for the remote/friend custom honeypot sensor."""
     try:
@@ -1259,7 +1250,7 @@ async def get_remote_deep(
                    COALESCE(MAX(ie.country), 'Unknown') AS country,
                    UPPER(COALESCE(MAX(e.protocol), 'unknown')) AS protocol,
                    COUNT(*)::int AS hits,
-                   MAX(e.severity) AS severity
+                   (ARRAY['low','medium','high'])[MAX(CASE e.severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)] AS severity
             FROM events e
             LEFT JOIN ip_enrichments ie ON ie.ip_address = e.src_ip
             WHERE e.timestamp >= NOW() - INTERVAL '24 hours'
@@ -1346,6 +1337,7 @@ async def get_remote_deep(
             ],
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {
             "sensor": sensor or "remote",
             "stats": {"events_24h": 0, "unique_ips": 0, "high_severity": 0, "sessions": 0, "last_seen": None},
@@ -1360,9 +1352,8 @@ async def get_remote_deep(
 
 @router.get("/repeat-attackers")
 async def get_repeat_attackers(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """IPs that attacked on multiple different calendar days (persistent threats)."""
     try:
@@ -1375,7 +1366,7 @@ async def get_repeat_attackers(
                    MAX(e.timestamp) AS last_seen,
                    MAX(ie.country) AS country,
                    MAX(ie.country_code) AS country_code,
-                   MAX(e.severity) AS max_severity
+                   (ARRAY['low','medium','high'])[MAX(CASE e.severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)] AS max_severity
             FROM events e
             LEFT JOIN ip_enrichments ie ON ie.ip_address = e.src_ip
             WHERE e.timestamp >= NOW() - INTERVAL '30 days' {sensor_clause}
@@ -1401,14 +1392,14 @@ async def get_repeat_attackers(
             ]
         }
     except Exception:
+        logger.exception("Dashboard query failed")
         return {"attackers": []}
 
 
-@router.get("/credential-analysis")
+@router.get("/credential-analysis", dependencies=[Depends(require_analyst)])
 async def get_credential_analysis(
-    sensor: str = Query(""),
+    sensor: str = Query("", max_length=64),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(get_current_user),
 ):
     """Password pattern analysis and credential stats."""
     try:
@@ -1482,6 +1473,7 @@ async def get_credential_analysis(
             },
             "top_usernames": [{"username": r.username, "count": r.cnt} for r in users],
         }
-    except Exception as e:
+    except Exception:
+        logger.exception("Dashboard query failed")
         return {"top_combos": [], "password_lengths": {"labels": [], "data": []},
                 "password_types": {"labels": [], "data": []}, "top_usernames": []}
