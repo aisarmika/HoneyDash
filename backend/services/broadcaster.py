@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -41,10 +42,8 @@ class ConnectionManager:
         for client in list(self.active):
             if client.expires_at <= now:
                 dead.append(client)
-                try:
+                with contextlib.suppress(Exception):  # already gone
                     await client.ws.close(code=4401)
-                except Exception:
-                    pass
                 continue
             if client.role not in encoded:
                 encoded[client.role] = json.dumps(redact_for(client.role, message), default=str)

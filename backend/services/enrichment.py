@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..config import settings
 from ..database import AsyncSessionLocal
+from ..demo.geo import demo_geo, is_demo_ip
 from ..models import Event, IPEnrichment, MalwareSample, Session
 from .geoip import GeoIPLookup, GeoResult
 from .normalizer import is_public_ip, utcnow
@@ -78,7 +79,7 @@ def queue_sizes() -> dict[str, int]:
 
 
 async def enqueue_ip(ip: str) -> None:
-    if ip in _geo_pending or not is_public_ip(ip):
+    if ip in _geo_pending or not (is_public_ip(ip) or is_demo_ip(ip)):
         return
     try:
         _geo_queue.put_nowait(ip)
@@ -137,7 +138,10 @@ async def enrich_geo(ip: str) -> IPEnrichment | None:
         if fresh and row.enrichment_status in ("complete", "not_found", "private"):
             return None
 
-        if not is_public_ip(ip):
+        if is_demo_ip(ip):
+            # RFC 5737/3849 documentation ranges: demo data, fictional location
+            values = {**demo_geo(ip), "enrichment_status": "complete", "enriched_at": now}
+        elif not is_public_ip(ip):
             values = {"enrichment_status": "private", "enriched_at": now}
         else:
             geo = geoip().lookup(ip)

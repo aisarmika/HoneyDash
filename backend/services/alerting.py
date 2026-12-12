@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -87,8 +87,15 @@ def session_rule_hit(rule: AlertRule, sess: Session) -> str | None:
     return None
 
 
-async def evaluate(session_id: str, src_ip: str, *, live: bool = True) -> list[Alert]:
-    """Evaluate enabled rules for a session and its source. Returns new alerts."""
+async def evaluate(
+    session_id: str, src_ip: str, *, at: datetime | None = None, live: bool = True
+) -> list[Alert]:
+    """Evaluate enabled rules for a session and its source. Returns new alerts.
+
+    ``at`` is the time of the triggering event; time-window rules look back
+    from it, so replayed or uploaded history is judged by its own clock.
+    """
+    at = at or utcnow()
     created: list[Alert] = []
     async with AsyncSessionLocal() as db:
         sess = (
@@ -105,7 +112,7 @@ async def evaluate(session_id: str, src_ip: str, *, live: bool = True) -> list[A
                 reason = session_rule_hit(rule, sess)
                 key = f"rule:{rule.id}:session:{session_id}"
             else:
-                reason, key = await _source_rule_hit(db, rule, src_ip)
+                reason, key = await _source_rule_hit(db, rule, src_ip, at)
             if not reason:
                 continue
             alert_id = (
@@ -145,10 +152,11 @@ async def evaluate(session_id: str, src_ip: str, *, live: bool = True) -> list[A
     return created
 
 
-async def _source_rule_hit(db, rule: AlertRule, src_ip: str) -> tuple[str | None, str]:
+async def _source_rule_hit(
+    db, rule: AlertRule, src_ip: str, at: datetime
+) -> tuple[str | None, str]:
     window = rule.window_minutes or DEFAULT_PORT_SCAN_WINDOW
-    now = utcnow()
-    bucket = int(now.timestamp()) // (window * 60)
+    bucket = int(at.replace(tzinfo=UTC).timestamp()) // (window * 60)
     key = f"rule:{rule.id}:src:{src_ip}:{bucket}"
     if rule.condition != "distinct_ports_gt":
         return None, key
@@ -156,7 +164,8 @@ async def _source_rule_hit(db, rule: AlertRule, src_ip: str) -> tuple[str | None
         select(func.count(func.distinct(Session.dst_port))).where(
             Session.src_ip == src_ip,
             Session.dst_port.isnot(None),
-            Session.start_time >= now - timedelta(minutes=window),
+            Session.start_time > at - timedelta(minutes=window),
+            Session.start_time <= at,
         )
     )
     if (ports or 0) > (rule.threshold or 0):

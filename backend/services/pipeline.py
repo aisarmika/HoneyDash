@@ -36,16 +36,22 @@ async def store_event(
     *,
     live: bool = True,
     enrich: bool = True,
+    evaluate_rules: bool = True,
 ) -> StoreResult:
-    """Persist one event. ``live`` controls notifications/WebSocket pushes."""
+    """Persist one event.
+
+    ``live`` controls notifications/WebSocket pushes; bulk loaders can pass
+    ``evaluate_rules=False`` and call ``alerting.evaluate`` once per session.
+    """
     async with AsyncSessionLocal() as db:
         async with db.begin():
             event_db_id = await _store(db, ev)
 
     if event_db_id is not None:
-        from . import alerting
+        if evaluate_rules:
+            from . import alerting
 
-        await alerting.evaluate(ev.session_id, ev.src_ip, live=live)
+            await alerting.evaluate(ev.session_id, ev.src_ip, at=ev.timestamp, live=live)
         if live:
             await _broadcast(ev, event_db_id)
         if enrich:

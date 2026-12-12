@@ -74,11 +74,11 @@ async def run_ml_detection() -> int | None:
             {"sid": r.id, "flag": bool(f), "score": float(s)}
             for r, f, s in zip(rows, flags, scores, strict=True)
         ]
+        table = Session.__table__
         await db.execute(
-            update(Session)
-            .where(Session.id == bindparam("sid"))
-            .values(is_anomaly=bindparam("flag"), anomaly_score=bindparam("score"))
-            .execution_options(synchronize_session=False),
+            update(table)
+            .where(table.c.id == bindparam("sid"))
+            .values(is_anomaly=bindparam("flag"), anomaly_score=bindparam("score")),
             params,
         )
         await db.commit()
