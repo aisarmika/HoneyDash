@@ -18,4 +18,4 @@ if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
   export TEST_DATABASE_URL="postgresql+asyncpg://honeydash:${password}@127.0.0.1:${port}/honeydash_test"
 fi
 
-exec python -m pytest "$@"
+python -m pytest "$@"
