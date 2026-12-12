@@ -1,0 +1,8 @@
+# Development / CI tooling. Compile with:
+#   pip-compile --generate-hashes --strip-extras -o requirements-dev.txt requirements-dev.in
+-c requirements.txt
+pytest>=8
+pytest-asyncio>=0.24
+pytest-cov>=5
+ruff>=0.6
+pip-audit>=2.7

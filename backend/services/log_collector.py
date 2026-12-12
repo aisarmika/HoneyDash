@@ -17,7 +17,6 @@ import os
 import re
 from datetime import datetime, timezone
 
-import aiofiles
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
@@ -366,14 +365,14 @@ async def start_log_collector():
 
     last_size = os.path.getsize(path)
 
-    async with aiofiles.open(path, mode="r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         if not settings.log_catchup_on_start:
-            await f.seek(0, 2)  # seek to end — only process new events
+            f.seek(0, 2)  # seek to end — only process new events
         else:
             print("[collector] catchup mode: processing existing log from start")
 
         while True:
-            line = await f.readline()
+            line = f.readline()
             if line:
                 try:
                     await process_line(line.strip())
@@ -386,12 +385,12 @@ async def start_log_collector():
                     current_size = os.path.getsize(path)
                     if current_size < last_size:
                         print("[collector] log rotation detected, re-opening from start")
-                        await f.seek(0)
+                        f.seek(0)
                     last_size = current_size
                 except OSError:
                     # File was deleted — wait and re-open
                     await asyncio.sleep(2)
                     while not os.path.exists(path):
                         await asyncio.sleep(2)
-                    await f.seek(0)
+                    f.seek(0)
                     last_size = 0

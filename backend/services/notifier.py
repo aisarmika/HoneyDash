@@ -6,7 +6,7 @@ import ssl
 from datetime import datetime
 from email.message import EmailMessage
 
-import aiohttp
+import httpx
 
 from ..database import AsyncSessionLocal
 from ..models import NotificationConfig
@@ -21,17 +21,11 @@ async def _get_config():
 
 async def send_webhook(url: str, payload: dict) -> tuple[bool, str]:
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                url,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                timeout=aiohttp.ClientTimeout(total=10),
-            ) as resp:
-                ok = resp.status < 400
-                body = await resp.text()
-                suffix = f": {body[:200]}" if body else ""
-                return ok, f"HTTP {resp.status}{suffix}"
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            resp = await client.post(url, json=payload)
+            body = resp.text
+            suffix = f": {body[:200]}" if body else ""
+            return resp.status_code < 400, f"HTTP {resp.status_code}{suffix}"
     except Exception as exc:
         return False, str(exc)
 
@@ -39,15 +33,11 @@ async def send_webhook(url: str, payload: dict) -> tuple[bool, str]:
 async def send_telegram(bot_token: str, chat_id: str, text: str) -> tuple[bool, str]:
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                url,
-                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-                timeout=aiohttp.ClientTimeout(total=10),
-            ) as resp:
-                ok = resp.status < 400
-                body = await resp.text()
-                return ok, f"HTTP {resp.status}: {body[:120]}"
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
+            )
+            return resp.status_code < 400, f"HTTP {resp.status_code}: {resp.text[:120]}"
     except Exception as exc:
         return False, str(exc)
 
