@@ -1,35 +1,44 @@
-# Python
+# ── Secrets / local config ────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+backend/.env
+*.pem
+*.key
+
+# ── Python ────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
-*.pyo
-*.pyd
-.Python
 *.egg-info/
-dist/
-build/
-venv/
+/build/
+/dist/
 .venv/
+venv/
 env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 
-# Database files (SQLite — we use PostgreSQL in Docker)
+# ── Node (lint/test tooling only) ─────────────────────────────────────────
+node_modules/
+
+# ── Runtime data (never commit captured attacker data) ────────────────────
 *.db
 *.db-shm
 *.db-wal
-
-# Cowrie log file (written at runtime, not tracked in git)
+*.sqlite
+*.sqlite-journal
 cowrie.json
-backend/cowrie.json
+cowrie.json.*
+*.mmdb
+data/
 
-# Environment — never commit secrets
-backend/.env
-
-# OS
+# ── OS / IDE / tools ──────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
-
-# IDE
 .vscode/
 .idea/
-
-# Claude Code (local dev tool config, not project files)
 .claude/
