@@ -4,7 +4,10 @@ if (!HD.auth.require()) return;
 const { esc } = HD;
 const apiFetch = (path) => HD.api(path);
 
-Chart.defaults.global.defaultFontColor = '#8b949e';
+// Chart.js 4 (vendored). Dark-theme defaults shared by every chart on the page.
+Chart.defaults.color = '#8b949e';
+Chart.defaults.font.family = "'Source Sans Pro', sans-serif";
+const GRID = { color: 'rgba(255,255,255,0.05)' };
 
 let days = 7;
 let _reportSensor = '';
@@ -14,21 +17,21 @@ let timelineChart, severityChart, typesChart, countriesChart;
 
 function initCharts() {
   // Timeline
-  timelineChart = new Chart(document.getElementById('timelineChart').getContext('2d'), {
+  timelineChart = new Chart(document.getElementById('timelineChart'), {
     type: 'bar',
     data: { labels: [], datasets: [{ label: 'Events', data: [], backgroundColor: 'rgba(0,200,255,0.6)', borderColor: '#00c8ff', borderWidth: 1 }] },
     options: {
       responsive: true, maintainAspectRatio: false,
-      legend: { display: false },
+      plugins: { legend: { display: false } },
       scales: {
-        xAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' } }],
-        yAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { beginAtZero: true, precision: 0 } }],
+        x: { grid: GRID },
+        y: { grid: GRID, beginAtZero: true, ticks: { precision: 0 } },
       },
     },
   });
 
   // Severity stacked
-  severityChart = new Chart(document.getElementById('severityChart').getContext('2d'), {
+  severityChart = new Chart(document.getElementById('severityChart'), {
     type: 'bar',
     data: {
       labels: [],
@@ -40,30 +43,35 @@ function initCharts() {
     },
     options: {
       responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom' } },
       scales: {
-        xAxes: [{ stacked: true, gridLines: { color: 'rgba(255,255,255,0.05)' } }],
-        yAxes: [{ stacked: true, gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { beginAtZero: true, precision: 0 } }],
+        x: { stacked: true, grid: GRID },
+        y: { stacked: true, grid: GRID, beginAtZero: true, ticks: { precision: 0 } },
       },
-      legend: { position: 'bottom' },
     },
   });
 
   // Types doughnut
-  typesChart = new Chart(document.getElementById('typesChart').getContext('2d'), {
+  typesChart = new Chart(document.getElementById('typesChart'), {
     type: 'doughnut',
     data: { labels: [], datasets: [{ data: [], backgroundColor: ['#00c8ff','#ff3d57','#ffc107','#28a745','#6f42c1','#fd7e14','#17a2b8','#e83e8c'], borderColor: '#0b1120', borderWidth: 2 }] },
-    options: { responsive: true, maintainAspectRatio: false, legend: { position: 'bottom', labels: { boxWidth: 10, padding: 8, fontSize: 11 } }, cutoutPercentage: 60 },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: '60%',
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 8, font: { size: 11 } } } },
+    },
   });
 
   // Countries horizontal bar
-  countriesChart = new Chart(document.getElementById('countriesChart').getContext('2d'), {
-    type: 'horizontalBar',
+  countriesChart = new Chart(document.getElementById('countriesChart'), {
+    type: 'bar',
     data: { labels: [], datasets: [{ label: 'Events', data: [], backgroundColor: 'rgba(40,167,69,0.7)', borderColor: '#28a745', borderWidth: 1 }] },
     options: {
-      responsive: true, maintainAspectRatio: false, legend: { display: false },
+      indexAxis: 'y',
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
       scales: {
-        xAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { beginAtZero: true, precision: 0 } }],
-        yAxes: [{ gridLines: { display: false } }],
+        x: { grid: GRID, beginAtZero: true, ticks: { precision: 0 } },
+        y: { grid: { display: false }, ticks: { autoSkip: false } },
       },
     },
   });

@@ -12,10 +12,12 @@ async function apiFetch(path) {
 }
 
 // ── Chart defaults ──
-if (window.Chart && Chart.defaults && Chart.defaults.global) {
-  Chart.defaults.global.defaultFontColor = '#8b949e';
-  Chart.defaults.global.defaultFontFamily = "'Source Sans Pro', sans-serif";
+// Chart.js 4 (vendored).
+if (window.Chart) {
+  Chart.defaults.color = '#8b949e';
+  Chart.defaults.font.family = "'Source Sans Pro', sans-serif";
 }
+const GRID = { color: 'rgba(255,255,255,0.05)' };
 
 const CYAN  = 'rgba(0,200,255,0.8)';
 const CYAN_FILL = 'rgba(0,200,255,0.1)';
@@ -124,12 +126,12 @@ function initTimelineChart() {
     data: { labels: [], datasets: [{ label: 'Attacks', data: [], borderColor: CYAN, backgroundColor: CYAN_FILL, borderWidth: 2, pointRadius: 3, fill: true, tension: 0.3 }] },
     options: {
       responsive: true, maintainAspectRatio: false,
-      legend: { display: false },
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false } },
       scales: {
-        xAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { maxTicksLimit: 8 } }],
-        yAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { beginAtZero: true, precision: 0 } }],
+        x: { grid: GRID, ticks: { maxTicksLimit: 8 } },
+        y: { grid: GRID, beginAtZero: true, ticks: { precision: 0 } },
       },
-      tooltips: { mode: 'index', intersect: false },
     },
   });
 }
@@ -158,9 +160,8 @@ function initTypesChart() {
       }],
     },
     options: {
-      responsive: true, maintainAspectRatio: false,
-      legend: { position: 'bottom', labels: { boxWidth: 12, padding: 12 } },
-      cutoutPercentage: 60,
+      responsive: true, maintainAspectRatio: false, cutout: '60%',
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, padding: 12 } } },
     },
   });
 }
@@ -186,10 +187,10 @@ function initHourlyChart() {
     },
     options: {
       responsive: true, maintainAspectRatio: false,
-      legend: { display: false },
+      plugins: { legend: { display: false } },
       scales: {
-        xAxes: [{ gridLines: { display: false }, ticks: { maxTicksLimit: 8 } }],
-        yAxes: [{ gridLines: { color: 'rgba(255,255,255,0.05)' }, ticks: { beginAtZero: true, precision: 0 } }],
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+        y: { grid: GRID, beginAtZero: true, ticks: { precision: 0 } },
       },
     },
   });

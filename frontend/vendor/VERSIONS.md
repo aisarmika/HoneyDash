@@ -26,6 +26,5 @@ removed; only the files the pages load are kept, under `dist/` and `plugins/`:
 | `dist/css/adminlte.min.css`, `dist/js/adminlte.min.js` | AdminLTE 3.2.0 | MIT |
 | `plugins/jquery/jquery.min.js` | jQuery 3.6.0 | MIT |
 | `plugins/bootstrap/js/bootstrap.bundle.min.js` | Bootstrap 4.6.1 (with Popper) | MIT |
-| `plugins/chart.js/Chart.min.js` | Chart.js 2.9.4 (reports and public pages) | MIT |
 | `plugins/datatables*/…` | DataTables 1.11.4 + Bootstrap 4 integration | MIT |
 | `plugins/fontawesome-free/…` | Font Awesome Free 5.15.4 | CC BY 4.0 / OFL-1.1 / MIT |
