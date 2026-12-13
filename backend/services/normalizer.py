@@ -5,8 +5,10 @@ Every source goes through this module:
 * Cowrie JSON log lines           -> ``from_cowrie_line``
 * Dionaea logsql rows             -> ``from_dionaea_connection`` / ``_login`` / ``_download``
 * Remote sensors (``/api/ingest``) -> ``from_ingest``
+  (including OpenCanary decoys, sent as ``opencanary.<logtype>`` by the forwarder)
 
-Event ids are namespaced by family (``cowrie.*``, ``dionaea.*``, ``web.*``).
+Event ids are namespaced by family (``cowrie.*``, ``dionaea.*``, ``web.*``,
+``opencanary.*``).
 The ``web.*`` family is meant for a web-application honeypot posting to the
 ingest API; unknown families are accepted from authenticated sensors and
 classified from the fields they carry.
@@ -139,6 +141,10 @@ _ATTACK_PRIORITY = {
     "Malware Upload": 6,
     "Command Execution": 5,
     "Web Exploit Attempt": 5,
+    "LLMNR Poisoning": 5,
+    "SMB File Access": 4,
+    "Git Repository Access": 4,
+    "Redis Command": 4,
     "SSH Login": 4,
     "Web Login": 4,
     "Malware Download Attempt": 3,
@@ -503,6 +509,116 @@ def _from_dionaea_payload(data: dict[str, Any], base: dict[str, Any]) -> Normali
     return NormalizedEvent(**base)
 
 
+# ── OpenCanary (decoys) ─────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class CanarySpec:
+    protocol: str
+    action: str
+    attack_type: str
+    severity: str
+    counter: str | None = None
+
+
+# OpenCanary ``logtype`` codes (opencanary/logger.py, 0.9.x). Labels reuse
+# HoneyDash's existing attack types so charts and ATT&CK badges line up.
+OPENCANARY_TYPES: dict[int, CanarySpec] = {
+    2000: CanarySpec("ftp", "login", "FTP Brute Force", "medium", LOGIN_FAILED),
+    3000: CanarySpec("http", "request", "Web Probe", "low"),
+    3001: CanarySpec("http", "login", "Web Brute Force", "medium", LOGIN_FAILED),
+    3002: CanarySpec("http", "request", "Web Probe", "low"),
+    4000: CanarySpec("ssh", "connect", "SSH Connect", "low"),
+    4002: CanarySpec("ssh", "login", "SSH Brute Force", "medium", LOGIN_FAILED),
+    5000: CanarySpec("smb", "file_open", "SMB File Access", "high"),
+    5001: CanarySpec("tcp", "portscan", "Port Scan", "medium"),
+    5002: CanarySpec("tcp", "portscan", "Nmap OS Fingerprint Scan", "medium"),
+    5003: CanarySpec("tcp", "portscan", "Nmap NULL Scan", "medium"),
+    5004: CanarySpec("tcp", "portscan", "Nmap XMAS Scan", "medium"),
+    5005: CanarySpec("tcp", "portscan", "Nmap FIN Scan", "medium"),
+    6001: CanarySpec("telnet", "login", "Telnet Brute Force", "medium", LOGIN_FAILED),
+    6002: CanarySpec("telnet", "connect", "Telnet Probe", "low"),
+    7001: CanarySpec("http-proxy", "login", "Proxy Brute Force", "medium", LOGIN_FAILED),
+    8001: CanarySpec("mysql", "login", "MySQL Brute Force", "medium", LOGIN_FAILED),
+    9001: CanarySpec("mssql", "login", "MSSQL Brute Force", "medium", LOGIN_FAILED),
+    9002: CanarySpec("mssql", "login", "MSSQL Brute Force", "medium", LOGIN_FAILED),
+    9003: CanarySpec("mysql", "connect", "MySQL Probe", "low"),
+    10001: CanarySpec("tftp", "request", "TFTP Probe", "low"),
+    11001: CanarySpec("ntp", "monlist", "NTP Monlist Probe", "medium"),
+    12001: CanarySpec("vnc", "login", "VNC Brute Force", "medium", LOGIN_FAILED),
+    13001: CanarySpec("snmp", "request", "SNMP Probe", "low"),
+    14001: CanarySpec("rdp", "connect", "RDP Probe", "low"),
+    15001: CanarySpec("sip", "request", "SIP Scanning", "low"),
+    16001: CanarySpec("git", "clone", "Git Repository Access", "medium"),
+    17001: CanarySpec("redis", "command", "Redis Command", "medium", COMMAND),
+    18001: CanarySpec("tcp", "connect", "TCP Probe", "low"),
+    18002: CanarySpec("tcp", "connect", "TCP Probe", "low"),
+    18003: CanarySpec("tcp", "data", "TCP Probe", "low"),
+    18004: CanarySpec("tcp", "data", "TCP Probe", "low"),
+    18005: CanarySpec("tcp", "data", "TCP Probe", "low"),
+    19001: CanarySpec("llmnr", "poisoning", "LLMNR Poisoning", "high"),
+    20001: CanarySpec("mongodb", "login", "MongoDB Brute Force", "medium", LOGIN_FAILED),
+}
+# Service chatter, not attacker actions: canary start-up/heartbeat messages,
+# the SSH version banner (always followed by a login or nothing), the FTP
+# "auth started" line (followed by the login) and HTTP skin redirects.
+OPENCANARY_IGNORED = frozenset({1000, 1001, 1002, 1003, 1004, 1005, 1006, 2001, 3003, 4001})
+_OPENCANARY_EVENT_RE = re.compile(r"^opencanary\.(\d{1,6})$")
+
+
+def _canary_secret(value: Any) -> Any:
+    """VNC reports the password only if it is in OpenCanary's common list."""
+    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
+        return None
+    return value
+
+
+def _from_opencanary_payload(data: dict[str, Any], base: dict[str, Any]) -> NormalizedEvent | None:
+    m = _OPENCANARY_EVENT_RE.match(base["event_id"])
+    if not m:
+        return None
+    logtype = int(m.group(1))
+    if logtype in OPENCANARY_IGNORED:
+        return None
+    spec = OPENCANARY_TYPES.get(logtype)
+    if spec is None:  # a newer OpenCanary module or a user module: keep it, generically
+        spec = CanarySpec("tcp", "interaction", "Decoy Interaction", "medium")
+    logdata = data.get("logdata") if isinstance(data.get("logdata"), dict) else {}
+
+    protocol, attack_type = spec.protocol, spec.attack_type
+    if protocol == "tcp" and spec.action != "portscan" and base["dst_port"] in PORT_PROTOCOLS:
+        # A generic TCP banner decoy dressed up as a known service.
+        protocol = PORT_PROTOCOLS[base["dst_port"]]
+        attack_type = f"{_proto_label(protocol)} Probe"
+    elif protocol == "http" and base["dst_port"] == 443:
+        protocol = "https"
+
+    username = logdata.get("USERNAME")
+    password = logdata.get("PASSWORD") or _canary_secret(logdata.get("VNC Password"))
+    password = password or logdata.get("COMMUNITY_STRING")
+    command = None
+    if spec.counter == COMMAND:
+        command = " ".join(str(logdata.get(k) or "") for k in ("CMD", "ARGS")).strip() or None
+    url = logdata.get("PATH") or logdata.get("REPO")
+    counter = spec.counter
+    if logtype == 14001 and username:  # RDP connection that carried a user name
+        counter, attack_type = LOGIN_FAILED, "RDP Brute Force"
+
+    base.update(
+        event_id=f"opencanary.{protocol}.{spec.action}",
+        protocol=protocol,
+        username=_text(username, "username"),
+        password=_text(password, "password"),
+        command=_text(command, "command"),
+        url=_text(url, "url"),
+        outfile=_text(logdata.get("FILENAME"), "outfile"),
+        attack_type=attack_type,
+        severity=spec.severity,
+        counter=counter,
+    )
+    return NormalizedEvent(**base)
+
+
 # ── Remote ingest (/api/ingest) ─────────────────────────────────────────────
 
 
@@ -554,6 +670,8 @@ def from_ingest(data: dict[str, Any], default_sensor: str = "remote") -> Normali
 
     if eid.startswith("dionaea."):
         return _from_dionaea_payload(data, base)
+    if eid.startswith("opencanary."):
+        return _from_opencanary_payload(data, base)
 
     spec = EVENT_SPECS.get(eid)
     if spec is not None:
