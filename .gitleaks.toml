@@ -1,0 +1,8 @@
+# gitleaks configuration: the default rules, plus an allowlist for the
+# obviously fake keys the test suite uses. Real secrets are never committed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fixed test-only keys in tests/"
+regexes = ['''test-(only-secret|sensor)-key-[0-9A-Za-z-]+''']
