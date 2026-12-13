@@ -18,4 +18,6 @@ if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
   export TEST_DATABASE_URL="postgresql+asyncpg://honeydash:${password}@127.0.0.1:${port}/honeydash_test"
 fi
 
-python -m pytest "$@"
+# The active virtualenv's interpreter if there is one; override with PYTHON=...
+PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
+"$PYTHON" -m pytest "$@"
