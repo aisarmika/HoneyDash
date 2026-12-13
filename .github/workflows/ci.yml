@@ -17,7 +17,7 @@ env:
 
 jobs:
   lint:
-    name: Lint (ruff, frontend syntax)
+    name: Lint (ruff, frontend syntax, shell)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +32,8 @@ jobs:
         run: ruff format --check .
       - name: Frontend JavaScript syntax
         run: find frontend/js -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh lab/intruder/scenario.sh
 
   test:
     name: Tests (PostgreSQL)
@@ -88,9 +90,18 @@ jobs:
         run: docker build --pull -t honeydash-backend:ci backend
       - name: Build frontend image
         run: docker build --pull -t honeydash-frontend:ci frontend
+      - name: Build sensor images (forwarder, lab decoy)
+        run: |
+          docker build --pull -t honeydash-forwarder:ci sensor
+          docker build --pull -t honeydash-lab-opencanary:ci lab/opencanary
+      - name: Compose files are valid (main and decoy lab)
+        run: |
+          python3 scripts/init_env.py
+          docker compose --profile demo --profile honeypots --profile geoip config --quiet
+          docker compose -f docker-compose.yml -f lab/compose.yml --profile attack config --quiet
       - name: Scan images (fail on fixable HIGH/CRITICAL)
         run: |
-          for image in honeydash-backend:ci honeydash-frontend:ci; do
+          for image in honeydash-backend:ci honeydash-frontend:ci honeydash-forwarder:ci honeydash-lab-opencanary:ci; do
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
               -v trivy-cache:/root/.cache/trivy \
