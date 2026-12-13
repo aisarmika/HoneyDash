@@ -34,6 +34,8 @@
     const status = $id('fAlertStatus').value;
     const severity = $id('fAlertSeverity').value;
     const sensor = $id('fAlertSensor').value;
+    const zone = $id('fAlertZone').value;
+    if (zone) params.set('zone', zone);
     if (status) params.set('status', status);
     if (severity) params.set('severity', severity);
     if (sensor) params.set('sensor', sensor);
@@ -77,7 +79,7 @@
       '<tr data-id="' + HD.num(a.id) + '" class="' + (a.status === 'resolved' ? 'acknowledged' : '') + '">' +
       '<td style="white-space:nowrap" title="' + esc(HD.fmtTime(a.created_at)) + '">' + esc(HD.timeAgo(a.created_at)) + '</td>' +
       '<td><strong>' + esc(a.rule_name || '—') + '</strong><div class="small text-muted">' + esc(a.attack_type || '') + '</div></td>' +
-      '<td><code>' + esc(a.src_ip) + '</code></td>' +
+      '<td>' + (a.src_ip ? '<code>' + esc(a.src_ip) + '</code>' : '<span class="text-muted" title="Sensor health alert">—</span>') + '</td>' +
       '<td>' + (a.country ? esc(a.country) : '<span class="text-muted">-</span>') + '</td>' +
       '<td style="font-size:12px">' + esc(a.details || '') + '</td>' +
       '<td><span class="sensor-badge ' + sensorCls + '">' + decoyIcon + esc(a.sensor || '-') + '</span></td>' +
@@ -200,7 +202,7 @@
     body.innerHTML = '<div class="text-center py-5 text-muted"><i class="fas fa-spinner fa-spin"></i> Loading...</div>';
     try {
       const a = await api('/api/alerts/' + encodeURIComponent(id));
-      $id('drawerSubtitle').textContent = (a.rule_name || 'Alert') + ' · ' + (a.src_ip || '') + ' · ' + HD.fmtTime(a.created_at);
+      $id('drawerSubtitle').textContent = (a.rule_name || 'Alert') + ' · ' + (a.src_ip || a.sensor || '') + ' · ' + HD.fmtTime(a.created_at);
       const s = a.session;
       let html = '<p>' + HD.sevBadge(a.severity) + ' ' + statusCell(a) + '</p>' +
         '<p class="mb-3">' + esc(a.details || '') + '</p>';

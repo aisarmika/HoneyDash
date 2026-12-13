@@ -734,7 +734,7 @@ async function loadSensorStatus() {
     document.getElementById('sensorsList').innerHTML = d.sensors.map(s => `
       <div class="sensor-card">
         <div class="d-flex align-items-center justify-content-between">
-          <strong style="font-size:12px">${esc(s.name)}${decoyTag(s.zone)}</strong>
+          <strong style="font-size:12px">${esc(s.name)}${decoyTag(s.zone)}${s.registered ? ' <i class="fas fa-key text-muted" style="font-size:9px" title="Has its own key"></i>' : ''}</strong>
           <span class="${s.online?'dot-online':'dot-offline'}"></span>
         </div>
         <div style="font-size:10px;color:#6c757d;margin-top:2px">${esc(s.protocols)}</div>
