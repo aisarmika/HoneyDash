@@ -1,0 +1,28 @@
+{
+    "device.node_id": "decoy-db-01",
+    "ip.ignorelist": [],
+    "logtype.ignorelist": [],
+    "ssh.enabled": true,
+    "ssh.port": 22,
+    "ssh.version": "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3",
+    "ssh.key_path": "/var/tmp",
+    "mysql.enabled": true,
+    "mysql.port": 3306,
+    "mysql.banner": "5.7.42-0ubuntu0.18.04.1",
+    "mysql.log_connection_made": false,
+    "redis.enabled": true,
+    "redis.port": 6379,
+    "logger": {
+        "class": "PyLogger",
+        "kwargs": {
+            "formatters": {"plain": {"format": "%(message)s"}},
+            "handlers": {
+                "file": {
+                    "class": "logging.FileHandler",
+                    "filename": "/var/log/opencanary/opencanary.log",
+                    "formatter": "plain"
+                }
+            }
+        }
+    }
+}

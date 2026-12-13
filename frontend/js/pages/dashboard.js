@@ -45,6 +45,11 @@ const MITRE_MAP = {
   'Memcached Abuse':         { id:'T1498.002', name:'Reflection Amplification',            tactic:'Impact',             color:'#d35400' },
   'Elasticsearch Probe':     { id:'T1190',     name:'Exploit Public-Facing Application',   tactic:'Initial Access',     color:'#c0392b' },
   'PPTP VPN Probe':          { id:'T1046',     name:'Network Service Discovery',           tactic:'Discovery',          color:'#27ae60' },
+  // Internal decoys (OpenCanary)
+  'LLMNR Poisoning':         { id:'T1557.001', name:'LLMNR/NBT-NS Poisoning',              tactic:'Credential Access',  color:'#e74c3c' },
+  'SMB File Access':         { id:'T1039',     name:'Data from Network Shared Drive',      tactic:'Collection',         color:'#8e44ad' },
+  'Git Repository Access':   { id:'T1213.003', name:'Data from Code Repositories',         tactic:'Collection',         color:'#8e44ad' },
+  'Redis Command':           { id:'T1059',     name:'Command & Scripting Interpreter',     tactic:'Execution',          color:'#e67e22' },
 };
 
 // Keyword fallback so unmapped types (generic probes + the remote/friend
@@ -106,10 +111,20 @@ function sensorKind(name) {
   return 'remote';
 }
 const KIND_ICON = { cowrie: 'fa-terminal', dionaea: 'fa-spider', remote: 'fa-satellite-dish' };
+// Internal decoys (zone "internal", from INTERNAL_SENSORS) get a shield.
+let sensorZones = {}, knownSensorSig = '';
+function sensorIcon(name) {
+  return sensorZones[name] === 'internal' ? 'fa-shield-alt' : KIND_ICON[sensorKind(name)];
+}
+function decoyTag(zone) {
+  return zone === 'internal'
+    ? '<span class="badge badge-danger ml-1" style="font-size:9px" title="Internal decoy: any contact is suspicious">DECOY</span>'
+    : '';
+}
 function renderSensorButtons() {
   const html = ['<button class="sensor-btn" data-action="sensor-filter" data-sensor="">All Sensors</button>']
     .concat(knownSensors.map((name) =>
-      `<button class="sensor-btn" data-action="sensor-filter" data-sensor="${esc(name)}"><i class="fas ${KIND_ICON[sensorKind(name)]} mr-1"></i>${esc(name)}</button>`));
+      `<button class="sensor-btn" data-action="sensor-filter" data-sensor="${esc(name)}"><i class="fas ${sensorIcon(name)} mr-1"></i>${esc(name)}</button>`));
   document.getElementById('sensorButtons').innerHTML = html.join('');
   markActiveSensor();
 }
@@ -347,7 +362,7 @@ function buildFeedRow(ev) {
     <td style="font-size:11px">${esc(ev.attack_type || ev.event_id || '—')}${mitreBadge(ev.attack_type)}</td>
     <td style="font-size:11px">${esc(ev.dst_port || '—')}</td>
     <td>${sevBadge(ev.severity)}</td>
-    <td style="font-size:10px;color:#6c757d">${esc(ev.sensor || '—')}</td>
+    <td style="font-size:10px;color:#6c757d">${esc(ev.sensor || '—')}${decoyTag(ev.zone)}</td>
     <td><button class="btn btn-xs btn-info py-0 px-1" data-action="view-event" data-id="${HD.num(ev.id)}"><i class="fas fa-eye"></i></button></td>`;
 }
 
@@ -710,13 +725,16 @@ async function loadSensorStatus() {
   try {
     const d = await apiFetch('/api/dashboard/sensors');
     animateCounter('miniSensorsOnline', d.online||0);
-    const names = (d.sensors || []).map((s) => String(s.name || '')).filter(Boolean).sort();
-    if (names.join('|') !== knownSensors.join('|')) { knownSensors = names; renderSensorButtons(); }
+    const zones = {};
+    (d.sensors || []).forEach((s) => { if (s.name) zones[String(s.name)] = s.zone; });
+    const names = Object.keys(zones).sort();
+    const sig = names.map((n) => n + ':' + zones[n]).join('|');
+    if (sig !== knownSensorSig) { knownSensors = names; sensorZones = zones; knownSensorSig = sig; renderSensorButtons(); }
     document.getElementById('sensorsOnlineBadge').textContent = (d.online||0) + ' online';
     document.getElementById('sensorsList').innerHTML = d.sensors.map(s => `
       <div class="sensor-card">
         <div class="d-flex align-items-center justify-content-between">
-          <strong style="font-size:12px">${esc(s.name)}</strong>
+          <strong style="font-size:12px">${esc(s.name)}${decoyTag(s.zone)}</strong>
           <span class="${s.online?'dot-online':'dot-offline'}"></span>
         </div>
         <div style="font-size:10px;color:#6c757d;margin-top:2px">${esc(s.protocols)}</div>

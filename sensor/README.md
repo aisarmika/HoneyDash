@@ -1,14 +1,16 @@
 # Remote sensor forwarder
 
-`forwarder.py` ships a Cowrie honeypot's JSON log from another machine to
-HoneyDash's ingest API. It uses only the Python standard library (3.9+).
+`forwarder.py` ships a sensor's JSON log from another machine to HoneyDash's
+ingest API: a Cowrie honeypot's `cowrie.json`, or an
+[OpenCanary](https://github.com/thinkst/opencanary) decoy's log. It uses only
+the Python standard library (3.9+).
 
 Before running a honeypot on the internet, read
 [Connecting a real honeypot safely](../README.md#connecting-a-real-honeypot-safely).
 
 ## How it works
 
-- Tails `cowrie.json`, follows log rotation and truncation.
+- Tails the log, follows log rotation and truncation.
 - Sends batches of up to 200 events to `POST /api/ingest/batch` with the
   `X-Sensor-Key` header, over HTTPS.
 - Saves its read position in `STATE_FILE` only after HoneyDash accepted a
@@ -23,8 +25,9 @@ Before running a honeypot on the internet, read
 | --- | --- |
 | `HONEYDASH_URL` | Base URL of the dashboard, `https://…` (plain HTTP is refused unless `ALLOW_HTTP=1`) |
 | `SENSOR_API_KEY_FILE` | File containing the dashboard's `SENSOR_API_KEY` (preferred over `SENSOR_API_KEY`) |
-| `COWRIE_LOG_PATH` | Path to `cowrie.json` |
-| `SENSOR_NAME` | Name shown in the dashboard, e.g. `cowrie-vps-01` |
+| `LOG_FORMAT` | `cowrie` (default) or `opencanary` |
+| `LOG_PATH` | Path to the log (`COWRIE_LOG_PATH` is still read for Cowrie) |
+| `SENSOR_NAME` | Name shown in the dashboard, e.g. `cowrie-vps-01`. Required for OpenCanary; name decoys `decoy-…` so they count as internal |
 | `STATE_FILE` | Where the read position is kept (default `./forwarder.state.json`) |
 
 ## Running it as a service
@@ -58,6 +61,23 @@ WantedBy=multi-user.target
 ```
 
 `/etc/honeydash/sensor.key` should be `chmod 600` and owned by `honeydash-fwd`.
+
+## Container image
+
+`sensor/Dockerfile` builds the same script into a small non-root image, used by
+the [decoy lab](../lab/README.md):
+
+```sh
+docker build -t honeydash-forwarder sensor/
+```
+
+## Internal decoys (OpenCanary)
+
+On a decoy host, point OpenCanary's file logger at a path the forwarder can
+read, then run the forwarder with `LOG_FORMAT=opencanary`,
+`LOG_PATH=<that file>` and `SENSOR_NAME=decoy-<name>`. The decoy only needs to
+reach HoneyDash's ingest URL; nothing needs to reach the decoy except the
+network it is guarding.
 
 ## Other sources
 

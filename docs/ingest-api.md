@@ -1,8 +1,13 @@
 # Ingest API
 
 Any sensor that can send JSON over HTTPS can report to HoneyDash: the bundled
-[Cowrie forwarder](../sensor/README.md), a Dionaea relay, or a honeypot you
-write yourself (for example a fake login page aimed at human attackers).
+[forwarder](../sensor/README.md) (Cowrie honeypots and OpenCanary decoys), a
+Dionaea relay, or a honeypot you write yourself (for example a fake login page
+aimed at human attackers).
+
+A sensor whose name matches `INTERNAL_SENSORS` (default `decoy-*`) counts as an
+internal decoy: everything it reports is high severity, raises the
+"Internal Decoy Contact" alert and is left out of the public page.
 
 Every event goes through the same pipeline as locally collected data:
 normalised, de-duplicated, stored, checked against the alert rules,
@@ -81,6 +86,36 @@ All other Cowrie event types are ignored.
 - `dionaea.login.<protocol>`: one credential attempt (`username`, `password`)
 - `dionaea.download.offer`: the attacker offered a file (`url`)
 - `dionaea.download.complete`: a file was captured (`md5`, optional `sha256`, `url`)
+
+### `opencanary.*`: internal decoys
+
+The forwarder (`LOG_FORMAT=opencanary`) wraps each OpenCanary log record as
+`opencanary.<logtype>`, with `src_ip` from `src_host`, `timestamp` from
+`utc_time`, the ports, and OpenCanary's `logdata` object unchanged. HoneyDash
+maps the log type:
+
+| `logtype` | Becomes | Counted as |
+| --- | --- | --- |
+| 2000, 3001, 4002, 6001, 7001, 8001, 9001, 9002, 12001, 20001 | `<Protocol> Brute Force` (FTP, web, SSH, Telnet, proxy, MySQL, MSSQL, VNC, MongoDB) | login attempt |
+| 14001 | `RDP Probe`, or `RDP Brute Force` if a user name was sent | probe / login attempt |
+| 3000, 3002 | `Web Probe` (`url` from `PATH`) | probe |
+| 4000 | `SSH Connect` | probe |
+| 6002, 9003, 18001–18005 | `<Protocol> Probe` (TCP banners are named by port) | probe |
+| 5001–5005 | `Port Scan`, `Nmap … Scan` | scan |
+| 17001 | `Redis Command` (`CMD ARGS`); an empty line is a `Redis Probe` | command |
+| 16001 | `Git Repository Access` | medium |
+| 5000 | `SMB File Access` | high |
+| 19001 | `LLMNR Poisoning` | high |
+| 10001, 11001, 13001, 15001 | TFTP, NTP, SNMP and SIP probes | probe |
+| anything else from 2000 up | `Decoy Interaction` | medium |
+
+MySQL clients send a salted hash rather than the password, so for MySQL only
+the user name is stored (the hash stays in the raw event).
+
+Start-up messages (1000–1006), the SSH version banner (4001), the FTP
+"auth started" line (2001) and HTTP redirects (3003) are ignored. Events
+without a session are grouped per decoy and source address in 30-minute
+windows.
 
 ### `web.*`: web-application honeypots
 

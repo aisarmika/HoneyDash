@@ -9,6 +9,11 @@ sensors through an ingest API. It normalises everything into one event model, en
 IPs (offline GeoIP, rate-limited VirusTotal), raises rule-based and ML-flagged alerts, and shows
 it all live in a browser.
 
+It also works inside a company network: [OpenCanary](https://github.com/thinkst/opencanary)
+decoys placed among real machines report to HoneyDash, and any contact with one is treated as a
+likely intrusion. `make lab` builds a small company network in Docker to show this
+([lab/README.md](lab/README.md)).
+
 Final-year project (cybersecurity), Universiti Utara Malaysia.
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -21,7 +26,11 @@ Final-year project (cybersecurity), Universiti Utara Malaysia.
   database (all login attempts per connection, captured binaries → malware samples).
 - **Remote ingest API**: any honeypot can post events in batches with a sensor key
   ([docs/ingest-api.md](docs/ingest-api.md)); [`sensor/forwarder.py`](sensor/) ships a remote
-  Cowrie log over HTTPS. Event families `cowrie.*`, `dionaea.*` and `web.*` are understood.
+  Cowrie or OpenCanary log over HTTPS. Event families `cowrie.*`, `dionaea.*`, `opencanary.*`
+  and `web.*` are understood.
+- **Internal decoys**: sensors named in `INTERNAL_SENSORS` (default `decoy-*`) sit inside your
+  network. Everything they report is high severity, raises an *Internal Decoy Contact* alert,
+  is marked as a decoy in the UI and never appears on the public page.
 - **Idempotent pipeline**: a replayed log or a retried batch never double-counts.
 - **Enrichment**: MaxMind GeoLite2 (local `.mmdb`, no third-party lookups) and VirusTotal
   through a queue that respects the free tier (4 requests/min, daily quota).
@@ -55,6 +64,7 @@ flowchart LR
         C[Cowrie<br/>cowrie.json]
         D[Dionaea<br/>dionaea.sqlite]
         R[Remote honeypot<br/>sensor/forwarder.py]
+        O[Internal decoys<br/>OpenCanary + forwarder]
         S[Demo simulator]
     end
 
@@ -79,6 +89,7 @@ flowchart LR
     C --> CC --> N
     D --> DC --> N
     R -- HTTPS --> IN --> N
+    O -- HTTPS --> IN
     S --> IN
     N --> ST
     ST --> RE --> NT
@@ -123,6 +134,7 @@ Other targets:
 | `make up` | Dashboard only (db + backend + frontend), no data |
 | `make honeypots` | Also start Cowrie and Dionaea, bound to `127.0.0.1` only |
 | `make geoip` | Download GeoLite2 (needs a free MaxMind account; see below) |
+| `make lab` / `make lab-attack` | A company network with OpenCanary decoys / a scripted intruder ([lab/README.md](lab/README.md)) |
 | `make down` / `make clean` | Stop / stop and delete all data volumes |
 | `make test` | Run the test suite (starts a throwaway PostgreSQL container) |
 | `make lint` | Ruff lint and format check |
@@ -173,6 +185,27 @@ machine it runs on as hostile.
 `HONEYPOT_BIND=0.0.0.0` in `.env` makes the bundled Cowrie/Dionaea containers reachable from
 the network. Only do that on an isolated, disposable host.
 
+## Inside a company network
+
+Internet honeypots mostly catch bots. Inside a network it is the other way round: no
+legitimate user has a reason to touch a decoy, so a single login attempt on one is worth an
+alert. Nothing needs to be exposed to the internet for this.
+
+- **Decoys** are small hosts (a VM, a Raspberry Pi, a container) running OpenCanary with
+  believable services: a NAS login page among file servers, SSH and MySQL among database
+  servers. Put one or two in each subnet or VLAN and leave them out of asset inventories.
+- **Each decoy pushes its own log** to HoneyDash with `sensor/forwarder.py`
+  (`LOG_FORMAT=opencanary`, `SENSOR_NAME=decoy-<name>`). HoneyDash never connects to a decoy.
+- **HoneyDash stays on the management network**, reachable by analysts over the VPN; the
+  decoys only need to reach its ingest URL through the firewall.
+- **Zones**: names matching `INTERNAL_SENSORS` are internal. Their events are always high
+  severity, the *Internal Decoy Contact* rule alerts once per session, and the public page
+  leaves them out. Private addresses are never sent to GeoIP or VirusTotal.
+
+`make lab` runs all of this on one machine: staff and server networks with no route out, two
+decoys, their forwarders, and `make lab-attack` for an intruder that scans and guesses
+passwords. See [lab/README.md](lab/README.md).
+
 ## Development
 
 ```bash
@@ -183,9 +216,9 @@ make lint
 pip install pre-commit && pre-commit install   # ruff, whitespace, secret scanning on commit
 ```
 
-CI (`.github/workflows/ci.yml`) runs ruff, the test suite against PostgreSQL, `pip-audit` on
-both lockfiles, and builds both images and scans them (and the repository, for secrets) with
-Trivy.
+CI (`.github/workflows/ci.yml`) runs ruff, shellcheck, the test suite against PostgreSQL,
+`pip-audit` on both lockfiles, checks that both compose setups parse, and builds the dashboard,
+forwarder and lab decoy images and scans them (and the repository, for secrets) with Trivy.
 
 - Schema changes go through Alembic (`backend/migrations`); migrations run at startup.
 - Dependencies are pinned with hashes in `backend/requirements.txt` and
@@ -201,7 +234,8 @@ Repository layout:
 backend/            FastAPI app: routes/, services/ (collectors, pipeline, enrichment,
                     alerting, ML, notifier), demo/ (seed + simulator), migrations/
 frontend/           Static UI served by nginx: *.html, js/, vendor/, nginx.conf
-sensor/             Remote log forwarder for a honeypot on another host
+sensor/             Log forwarder for a honeypot or decoy on another host (+ Dockerfile)
+lab/                Decoy lab: company networks, OpenCanary decoys, scripted intruder
 tests/              pytest suite against PostgreSQL (no network)
 docs/               Ingest API, design checklist, project status, screenshots
 scripts/            init_env.py, test.sh, vendor.sh
@@ -213,7 +247,12 @@ scripts/            init_env.py, test.sh, vendor.sh
   not meant to scale horizontally.
 - **Bots, mostly.** Internet-facing SSH honeypots see overwhelmingly automated traffic.
   Classification is rule-based (attack type from the event mix) and the anomaly model is
-  unsupervised, so "anomalous" means unusual, not necessarily human or malicious.
+  unsupervised, so "anomalous" means unusual, not necessarily human or malicious. Internal
+  decoys don't have this problem, but they only see what reaches their own subnet.
+- **One sensor key.** All sensors share `SENSOR_API_KEY`, and a sensor names itself, so a
+  stolen key could report under any name (including a decoy's).
+- **The lab is not a router.** Docker cannot route between internal networks, so the lab's
+  intruder has an address on both; in a real network a router or firewall sits in between.
 - **GeoIP is approximate**, and cloud/VPN exit nodes hide the real origin.
 - **VirusTotal's free tier** limits lookups to a few hundred per day; most IPs stay unchecked
   on a busy sensor.
@@ -231,6 +270,11 @@ scripts/            init_env.py, test.sh, vendor.sh
   event family (`web.request`, `web.login`, `web.form`, `web.exploit`, `web.upload`,
   `web.command`), which the demo simulator already uses; a real web honeypot only needs to
   post those events ([docs/ingest-api.md](docs/ingest-api.md)).
+- **One key per sensor**, so a sensor's name is tied to its key and keys can be revoked one
+  at a time.
+- **Honeytokens**: fake credentials, API keys and documents planted on real machines, which
+  alert when used.
+- **SIEM export** (syslog/CEF/JSON) so alerts can feed Wazuh, Splunk or Elastic.
 - Session replay for Cowrie TTY logs.
 - Supervised classification of human vs. automated sessions.
 - STIX/TAXII export of indicators.

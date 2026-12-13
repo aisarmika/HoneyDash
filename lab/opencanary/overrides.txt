@@ -1,0 +1,7 @@
+# OpenCanary pins exact versions of these; the pinned ones have known
+# vulnerabilities fixed in the versions below. The lab exercises every
+# module the decoys use with these versions.
+twisted==26.10.0
+pyasn1==0.6.5
+urllib3==2.8.0
+zope-interface>=8   # required by twisted 26.10

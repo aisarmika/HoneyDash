@@ -6,6 +6,8 @@ Only aggregates leave this module:
   - location is country level (coordinates rounded to whole degrees, city omitted)
   - recent activity is rounded to the minute and limited to attack category,
     severity, honeypot port and country
+  - internal decoys (zone "internal") are never included: activity inside the
+    organisation's network is not public information
 Disable entirely with PUBLIC_DASHBOARD_ENABLED=false.
 """
 
@@ -21,6 +23,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Event, IPEnrichment, Session
 from ..services.normalizer import clean_label
+from ..services.zones import EXTERNAL
 
 
 async def _public_enabled() -> None:
@@ -40,19 +43,22 @@ async def public_stats(db: AsyncSession = Depends(get_db)):
     """Aggregate stats — no IPs, no sensitive fields."""
     cutoff = _now_utc() - timedelta(hours=24)
 
-    total = await db.scalar(select(func.count(Event.id)).where(Event.timestamp >= cutoff))
-    unique_sources = await db.scalar(
-        select(func.count(func.distinct(Event.src_ip))).where(Event.timestamp >= cutoff)
-    )
-    high_sev = await db.scalar(
-        select(func.count(Event.id)).where(Event.timestamp >= cutoff, Event.severity == "high")
-    )
-    total_sessions = await db.scalar(select(func.count(Session.id)))
+    recent = (Event.timestamp >= cutoff, Event.zone == EXTERNAL)
+    total = await db.scalar(select(func.count(Event.id)).where(*recent))
+    unique_sources = await db.scalar(select(func.count(func.distinct(Event.src_ip))).where(*recent))
+    high_sev = await db.scalar(select(func.count(Event.id)).where(*recent, Event.severity == "high"))
+    total_sessions = await db.scalar(select(func.count(Session.id)).where(Session.zone == EXTERNAL))
     countries = await db.scalar(
-        select(func.count(func.distinct(IPEnrichment.country))).where(IPEnrichment.country.isnot(None))
+        select(func.count(func.distinct(IPEnrichment.country))).where(
+            IPEnrichment.country.isnot(None),
+            IPEnrichment.ip_address.in_(select(Session.src_ip).where(Session.zone == EXTERNAL)),
+        )
     )
     anomalies = await db.scalar(
-        select(func.count(Session.id)).where(Session.is_anomaly == True)  # noqa: E712
+        select(func.count(Session.id)).where(
+            Session.is_anomaly == True,  # noqa: E712
+            Session.zone == EXTERNAL,
+        )
     )
 
     return {
@@ -80,7 +86,7 @@ async def public_timeline(
                 """
                 SELECT EXTRACT(HOUR FROM timestamp)::int AS hr, COUNT(*) AS cnt
                 FROM events
-                WHERE timestamp >= :cutoff
+                WHERE timestamp >= :cutoff AND zone = 'external'
                 GROUP BY hr ORDER BY hr
                 """
             ),
@@ -100,7 +106,7 @@ async def public_timeline(
                 """
                 SELECT TO_CHAR(DATE(timestamp), 'Dy') AS day_name,
                        DATE(timestamp) AS day_date, COUNT(*) AS cnt
-                FROM events WHERE timestamp >= :cutoff
+                FROM events WHERE timestamp >= :cutoff AND zone = 'external'
                 GROUP BY day_date, day_name ORDER BY day_date
                 """
             ),
@@ -122,7 +128,7 @@ async def public_timeline(
                 """
                 SELECT FLOOR(EXTRACT(EPOCH FROM (timestamp - :cutoff)) / 604800)::int AS week_num,
                        COUNT(*) AS cnt
-                FROM events WHERE timestamp >= :cutoff
+                FROM events WHERE timestamp >= :cutoff AND zone = 'external'
                 GROUP BY week_num ORDER BY week_num
                 """
             ),
@@ -143,7 +149,7 @@ async def public_attack_types(db: AsyncSession = Depends(get_db)):
     cutoff = _now_utc() - timedelta(hours=24)
     result = await db.execute(
         select(Event.attack_type, func.count(Event.id).label("cnt"))
-        .where(Event.timestamp >= cutoff, Event.attack_type.isnot(None))
+        .where(Event.timestamp >= cutoff, Event.zone == EXTERNAL, Event.attack_type.isnot(None))
         .group_by(Event.attack_type)
         .order_by(func.count(Event.id).desc())
         .limit(5)
@@ -168,6 +174,7 @@ async def public_map(db: AsyncSession = Depends(get_db)):
             IPEnrichment.latitude.isnot(None),
             IPEnrichment.longitude.isnot(None),
             IPEnrichment.country_code.isnot(None),
+            Session.zone == EXTERNAL,
         )
         .group_by(IPEnrichment.country, IPEnrichment.country_code)
         .order_by(func.count(Session.id).desc())
@@ -195,7 +202,7 @@ async def public_hourly(db: AsyncSession = Depends(get_db)):
         text(
             """
             SELECT EXTRACT(HOUR FROM timestamp)::int AS hr, COUNT(*) AS cnt
-            FROM events WHERE timestamp >= :cutoff
+            FROM events WHERE timestamp >= :cutoff AND zone = 'external'
             GROUP BY hr ORDER BY hr
             """
         ),
@@ -225,7 +232,7 @@ async def public_recent_activity(db: AsyncSession = Depends(get_db)):
             IPEnrichment.country_code,
         )
         .outerjoin(IPEnrichment, IPEnrichment.ip_address == Event.src_ip)
-        .where(Event.timestamp >= cutoff)
+        .where(Event.timestamp >= cutoff, Event.zone == EXTERNAL)
         .order_by(Event.timestamp.desc())
         .limit(20)
     )

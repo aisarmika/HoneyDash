@@ -42,6 +42,7 @@ def _session_to_dict(sess: Session, enrich: IPEnrichment | None) -> dict:
         "severity": sess.severity,
         "attack_type": sess.attack_type,
         "sensor": sess.sensor,
+        "zone": sess.zone,
         "country": enrich.country if enrich else None,
         "country_code": enrich.country_code if enrich else None,
         "city": enrich.city if enrich else None,
