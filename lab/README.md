@@ -24,6 +24,10 @@ up in HoneyDash as a high-severity alert.
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+On start, a one-shot `lab-keys` container registers both decoys as internal
+sensors and writes each one's key to a volume; each forwarder mounts only its
+own decoy's key. The lab does not use the shared `SENSOR_API_KEY`.
+
 ## Run it
 
 ```sh
@@ -39,11 +43,19 @@ Then open <http://127.0.0.1:8090> and sign in (the admin password is in
   command execution).
 - **Sessions**: the laptop's activity per decoy, all high severity: the
   SSH, MySQL, NAS and FTP passwords it tried and the Redis commands it ran.
-- **Dashboard**: the two decoys in the sensor strip, marked as internal.
+- **Dashboard**: the two decoys in the sensor strip, marked as internal,
+  with a key icon: they report with their own keys.
+- **Configuration → Data sources**: both decoys under *Sensors and keys*,
+  with the time of their last heartbeat.
 - **Public page**: nothing. Activity inside the network is never published.
 
 `make lab-attack` can be run as often as you like. `make lab-down` stops
 everything and keeps the data; `make clean` deletes it.
+
+To see a decoy go dark, stop one forwarder
+(`docker compose -f docker-compose.yml -f lab/compose.yml stop fwd-decoy-nas-01`).
+About ten minutes later a *Sensor Silent* alert names the decoy. `make lab`
+starts it again.
 
 ## Why it is safe to run
 
@@ -55,6 +67,8 @@ everything and keeps the data; `make clean` deletes it.
 - The decoys and the intruder never share a network with HoneyDash. Each
   decoy writes its log to a volume; a forwarder on a separate network reads
   it (read-only) and posts it to the backend.
+- Each forwarder holds only its own decoy's key, read-only. A key cannot be
+  used to report as the other decoy, and either can be revoked on its own.
 - The decoys run as an unprivileged user on a read-only filesystem with no
   capabilities. The intruder keeps one capability, `NET_RAW`, for nmap.
 - The addresses are private, so they are never sent to GeoIP or VirusTotal.
@@ -71,9 +85,10 @@ everything and keeps the data; `make clean` deletes it.
 
 Three things make it work:
 
-1. **Naming**: sensors whose names match `INTERNAL_SENSORS` (default
-   `decoy-*`) are internal. Their events are always high severity, raise the
-   "Internal Decoy Contact" rule and never appear on the public page.
+1. **Identity**: each decoy is registered as an internal sensor and has its
+   own key, which decides its name and zone. Internal events are always high
+   severity, raise the "Internal Decoy Contact" rule and never appear on the
+   public page. Heartbeats tell a quiet decoy from a dead one.
 2. **Placement**: decoys only need to be reachable from the network they
    guard. They send to HoneyDash; HoneyDash never connects to them.
 3. **Believability**: give decoys names and services that fit the subnet
@@ -84,7 +99,7 @@ Three things make it work:
 
 | File | Purpose |
 | --- | --- |
-| `compose.yml` | the networks, decoys, forwarders and intruder (an overlay on `docker-compose.yml`) |
+| `compose.yml` | the networks, key provisioning, decoys, forwarders and intruder (an overlay on `docker-compose.yml`) |
 | `opencanary/Dockerfile` | OpenCanary from hash-pinned `requirements.txt`, run as non-root |
 | `opencanary/decoy-*.json` | each decoy's OpenCanary configuration |
 | `intruder/scenario.sh` | the scripted intrusion |
@@ -92,7 +107,8 @@ Three things make it work:
 
 To add a decoy, copy one of the `decoy-*` and `fwd-decoy-*` service pairs in
 `compose.yml`, give it a new config file and its own log and state volumes,
-and keep the `decoy-` prefix in `SENSOR_NAME`.
+add `<name>:internal` to the `lab-keys` command, and point the forwarder's key
+mount at the new name (`subpath`).
 
 ## Recording a demo
 

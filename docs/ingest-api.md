@@ -5,9 +5,11 @@ Any sensor that can send JSON over HTTPS can report to HoneyDash: the bundled
 Dionaea relay, or a honeypot you write yourself (for example a fake login page
 aimed at human attackers).
 
-A sensor whose name matches `INTERNAL_SENSORS` (default `decoy-*`) counts as an
-internal decoy: everything it reports is high severity, raises the
-"Internal Decoy Contact" alert and is left out of the public page.
+A sensor in the *internal* zone is a decoy inside your network: everything it
+reports is high severity, raises the "Internal Decoy Contact" alert and is left
+out of the public page. A registered sensor's zone is set when it is
+registered; for other sensors, names matching `INTERNAL_SENSORS` (default
+`decoy-*`) are internal.
 
 Every event goes through the same pipeline as locally collected data:
 normalised, de-duplicated, stored, checked against the alert rules,
@@ -15,15 +17,40 @@ geolocated, and pushed to the live feed.
 
 ## Authentication
 
-Set `SENSOR_API_KEY` in `.env` (at least 24 characters; `scripts/init_env.py`
-generates one) and send it on every request:
+Every request carries a key:
 
 ```
-X-Sensor-Key: <SENSOR_API_KEY>
+X-Sensor-Key: <key>
 ```
 
-If `SENSOR_API_KEY` is empty, the ingest API is switched off (`503`). A wrong
-key returns `401`. The key is a shared secret, so only send it over HTTPS.
+**A key per sensor (recommended).** An admin registers the sensor on
+*Data sources → Sensors and keys*. Provisioning scripts can use the CLI
+instead, wherever the backend's settings are available:
+
+```sh
+python -m backend.cli sensors ensure decoy-files-01:internal decoy-db-02:internal \
+    --key-dir /var/lib/honeydash/sensor-keys
+```
+
+It registers missing sensors and writes each key to `<key-dir>/<name>/sensor.key`
+(mode 600), keeps keys whose file still matches, and never prints a key. The
+[decoy lab](../lab/README.md) provisions its decoys this way.
+
+The key (`hds_…`) is shown once; HoneyDash stores only its SHA-256. The key
+decides the sensor's name and zone: whatever `sensor` the payload names, events
+are recorded under the registered name, so a stolen key can only speak for its
+own sensor. Issue a new key or revoke one from the same page; a revoked
+sensor's name stays reserved.
+
+**The shared `SENSOR_API_KEY`.** Set in `.env` (at least 24 characters;
+`scripts/init_env.py` generates one, and the demo simulator uses it). It works
+for sensors that are not registered, which name themselves, but it may not use
+a registered (or revoked) sensor's name: such events are rejected. Leave it
+empty once every sensor has its own key.
+
+A wrong or revoked key returns `401`. With no shared key and no registered
+sensor, the API is switched off (`503`). Keys are secrets, so only send them
+over HTTPS.
 
 ## Endpoints
 
@@ -31,6 +58,7 @@ key returns `401`. The key is a shared secret, so only send it over HTTPS.
 | --- | --- | --- |
 | `POST /api/ingest/event` | one event object | `{"accepted": 1, "ignored": 0, "duplicate": false}` |
 | `POST /api/ingest/batch` | array of up to 500 events | `{"accepted", "ignored", "rejected", "total", "errors": [{"index", "error"}]}` |
+| `POST /api/ingest/heartbeat` | ignored | `200 {"recorded": true, "sensor"}`; with the shared key `{"recorded": false, ...}` |
 
 The request body is capped at 5 MB. In a batch, each event is validated on its
 own: one bad event does not reject the rest. `errors` lists up to 10 problems
@@ -42,6 +70,15 @@ by array index.
   Cowrie's `cowrie.client.kex` and `cowrie.log.closed` are ignored.
 - **rejected**: the event failed validation. Do not retry it unchanged.
 
+### Heartbeats
+
+A decoy is quiet by design, so without a sign of life a working decoy and a
+dead one look the same. A registered sensor should send a heartbeat every
+minute or so (the forwarder does, every `HEARTBEAT_SECONDS`). While heartbeats
+or events arrive, the sensor shows as online. Once a sensor has sent a
+heartbeat, the *Sensor Silent* rule raises a high-severity alert if nothing
+arrives from it for 10 minutes (the rule's threshold), once per silence.
+
 ## Event envelope
 
 | Field | Type | Notes |
@@ -50,7 +87,7 @@ by array index.
 | `src_ip` | string, **required** | attacker IPv4 or IPv6 address |
 | `timestamp` | ISO 8601 string or epoch seconds | UTC. If missing, the server uses its receive time. Future times are clamped to now. |
 | `session` | string | groups events from one connection (`[A-Za-z0-9._:-]`, up to 128 characters). If missing, events from the same sensor and IP are grouped into 30-minute buckets. |
-| `sensor` | string | sensor name shown in the dashboard (`[A-Za-z0-9._-]`, up to 64 characters). Default `remote`. |
+| `sensor` | string | sensor name shown in the dashboard (`[A-Za-z0-9._-]`, up to 64 characters). Default `remote`. Ignored with a registered sensor's key. |
 | `src_port`, `dst_port` | integer 0–65535 | |
 | `protocol` | string | e.g. `ssh`, `http`, `smb` |
 | `username`, `password` | string | captured credentials |
@@ -150,8 +187,8 @@ by its fields:
 
 ```bash
 curl -sS https://honeydash.example.org/api/ingest/batch \
-  -H "X-Sensor-Key: $SENSOR_API_KEY" -H "Content-Type: application/json" \
+  -H "X-Sensor-Key: $(cat /etc/honeydash/sensor.key)" -H "Content-Type: application/json" \
   -d '[{"eventid":"web.login.failed","src_ip":"203.0.113.7","session":"c0ffee42",
-        "sensor":"web-01","dst_port":443,"username":"admin","password":"admin123",
+        "dst_port":443,"username":"admin","password":"admin123",
         "method":"POST","path":"/wp-login.php","user_agent":"Mozilla/5.0"}]'
 ```

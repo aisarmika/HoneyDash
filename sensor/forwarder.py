@@ -205,7 +205,9 @@ class Forwarder:
                 result = json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403, 503):
-                log.error("Rejected by HoneyDash (%s); check SENSOR_API_KEY", exc.code)
+                log.error(
+                    "Rejected by HoneyDash (%s): check the sensor's key (revoked or replaced?)", exc.code
+                )
             else:
                 log.warning("HoneyDash returned HTTP %s", exc.code)
             return False
