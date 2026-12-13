@@ -1,6 +1,7 @@
 /*
- * Configuration (analyst+). Data sources and alert rules are visible to
- * analysts; uploads, rule changes, notifications and retention are admin-only
+ * Configuration (analyst+). Data sources, sensors and alert rules are visible
+ * to analysts; sensor keys, uploads, rule changes, notifications and retention
+ * are admin-only
  * (the API enforces this; the page only hides what would be refused).
  */
 (function () {
@@ -53,7 +54,9 @@
       $id('pipelineCards').innerHTML =
         sourceCard('Remote ingest API', 'fa-cloud-upload-alt', [
           ['Endpoint', s.ingest.endpoint],
-          ['Status', s.ingest.enabled ? 'accepting sensor batches' : 'disabled (no SENSOR_API_KEY)'],
+          ['Registered sensors', HD.num(s.ingest.registered_sensors)],
+          ['Shared key', s.ingest.shared_key_enabled ? 'enabled (SENSOR_API_KEY)' : 'off'],
+          ['Status', s.ingest.enabled ? 'accepting sensor batches' : 'disabled: register a sensor'],
         ], s.ingest.enabled ? 'ok' : 'off') +
         sourceCard('GeoIP (MaxMind GeoLite2)', 'fa-map-marker-alt', [
           ['Database', e.geoip_available ? 'loaded (offline lookups)' : 'not installed'],
@@ -70,6 +73,103 @@
       badge.textContent = live ? live + ' collector' + (live > 1 ? 's' : '') + ' receiving' : s.ingest.enabled ? 'ingest only' : 'no live source';
     } catch (err) {
       $id('collectorCards').innerHTML = '<div class="col-12 text-danger">' + esc(err.message) + '</div>';
+    }
+  }
+
+  // ── sensors and keys ────────────────────────────────────────────────────
+  function sensorRow(s) {
+    const id = HD.num(s.id);
+    const heard = s.last_seen_at ? HD.timeAgo(s.last_seen_at) + (s.last_heartbeat_at ? '' : ' (no heartbeats)') : 'never';
+    const zone = s.zone === 'internal'
+      ? '<span class="sensor-badge sensor-decoy"><i class="fas fa-shield-alt mr-1"></i>internal</span>'
+      : '<span class="sensor-badge sensor-remote">external</span>';
+    const status = s.status === 'revoked'
+      ? '<span class="badge badge-secondary" title="' + esc(HD.fmtTime(s.revoked_at)) + '">Revoked</span>'
+      : '<span class="badge badge-success">Active</span>';
+    const actions = !isAdmin ? '' : '<td style="white-space:nowrap">' + (s.status === 'revoked' ? '' :
+      '<button class="btn btn-xs btn-outline-warning" data-action="rotate-sensor" data-id="' + id + '" data-name="' + esc(s.name) + '"><i class="fas fa-sync-alt mr-1"></i>New key</button> ' +
+      '<button class="btn btn-xs btn-outline-danger" data-action="revoke-sensor" data-id="' + id + '" data-name="' + esc(s.name) + '"><i class="fas fa-ban mr-1"></i>Revoke</button>') + '</td>';
+    return (
+      '<tr' + (s.status === 'revoked' ? ' class="text-muted"' : '') + '>' +
+      '<td><strong>' + esc(s.name) + '</strong>' + (s.description ? '<div class="small text-muted">' + esc(s.description) + '</div>' : '') + '</td>' +
+      '<td>' + zone + '</td>' +
+      '<td><code>' + esc(s.key_prefix) + '…</code></td>' +
+      '<td class="small" title="' + esc(HD.fmtTime(s.last_seen_at)) + '">' + esc(heard) + '</td>' +
+      '<td>' + status + '</td>' + actions + '</tr>'
+    );
+  }
+
+  async function loadSensors() {
+    try {
+      const d = await api('/api/sensors');
+      const items = d.items || [];
+      $id('sensorsBody').innerHTML = items.map(sensorRow).join('') ||
+        '<tr><td colspan="6" class="text-center text-muted py-2">No registered sensors yet. Sensors using the shared key appear on the dashboard only.</td></tr>';
+      $id('sharedKeyWarning').style.display = d.shared_key_enabled ? '' : 'none';
+      const active = items.filter((s) => s.status === 'active').length;
+      $id('sensorsBadge').textContent = active + ' active';
+    } catch (err) {
+      $id('sensorsBody').innerHTML = '<tr><td colspan="6" class="text-danger">' + esc(err.message) + '</td></tr>';
+    }
+  }
+
+  function showKey(title, key) {
+    $id('newKeyTitle').textContent = title;
+    $id('newKeyValue').textContent = key;
+    $id('newKeyBox').style.display = '';
+    $id('newKeyBox').scrollIntoView({ block: 'nearest' });
+  }
+
+  function hideKey() {
+    $id('newKeyValue').textContent = '';
+    $id('newKeyBox').style.display = 'none';
+  }
+
+  async function registerSensor() {
+    const name = $id('sName').value.trim();
+    if (!name) return HD.toast('Give the sensor a name', 'info');
+    try {
+      const d = await api('/api/sensors', {
+        method: 'POST',
+        body: { name, zone: $id('sZone').value, description: $id('sDescription').value.trim() || null },
+      });
+      $id('sName').value = '';
+      $id('sDescription').value = '';
+      showKey('Key for ' + d.sensor.name + '.', d.key);
+      loadSensors();
+    } catch (err) {
+      HD.toast(err.message, 'error');
+    }
+  }
+
+  async function rotateSensor(el) {
+    if (!window.confirm('Give "' + el.dataset.name + '" a new key? The current key stops working immediately.')) return;
+    try {
+      const d = await api('/api/sensors/' + HD.num(el.dataset.id) + '/rotate', { method: 'POST' });
+      showKey('New key for ' + d.sensor.name + '.', d.key);
+      loadSensors();
+    } catch (err) {
+      HD.toast(err.message, 'error');
+    }
+  }
+
+  async function revokeSensor(el) {
+    if (!window.confirm('Revoke "' + el.dataset.name + '"? Its key stops working and the name stays reserved.')) return;
+    try {
+      await api('/api/sensors/' + HD.num(el.dataset.id) + '/revoke', { method: 'POST' });
+      HD.toast(el.dataset.name + ' revoked', 'success');
+      loadSensors();
+    } catch (err) {
+      HD.toast(err.message, 'error');
+    }
+  }
+
+  async function copyKey() {
+    try {
+      await navigator.clipboard.writeText($id('newKeyValue').textContent);
+      HD.toast('Key copied', 'success');
+    } catch {
+      HD.toast('Copy failed: select the key and copy it by hand', 'info');
     }
   }
 
@@ -102,7 +202,7 @@
     const c = conditions[$id('rCondition').value] || {};
     $id('rWindow').disabled = c.scope !== 'source';
     if (c.scope !== 'source') $id('rWindow').value = '';
-    $id('rThreshold').disabled = $id('rCondition').value === 'login_success';
+    $id('rThreshold').disabled = c.uses_threshold === false;
   }
 
   function ruleRow(r) {
@@ -114,7 +214,7 @@
       : '';
     return (
       '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.condition_label) + '</td>' +
-      '<td>' + (r.condition === 'login_success' ? '—' : HD.num(r.threshold)) + '</td>' +
+      '<td>' + ((conditions[r.condition] || {}).uses_threshold === false ? '—' : HD.num(r.threshold)) + '</td>' +
       '<td>' + (r.scope === 'source' ? HD.num(r.window_minutes, 5) + ' min' : '—') + '</td>' +
       '<td>' + HD.sevBadge(r.severity) + '</td>' +
       '<td>' + (r.enabled ? '<span class="badge badge-success">Enabled</span>' : '<span class="badge badge-secondary">Disabled</span>') + '</td>' +
@@ -311,6 +411,11 @@
 
   // ── wiring ──────────────────────────────────────────────────────────────
   HD.actions.on('click', {
+    'register-sensor': registerSensor,
+    'rotate-sensor': rotateSensor,
+    'revoke-sensor': revokeSensor,
+    'copy-key': copyKey,
+    'hide-key': hideKey,
     'toggle-section': (el) => {
       const open = !el.classList.contains('open');
       el.classList.toggle('open', open);
@@ -335,10 +440,12 @@
   });
 
   loadStatus();
+  loadSensors();
   loadRules();
   if (isAdmin) {
     loadNotifications();
     loadRetention();
   }
   setInterval(loadStatus, 30000);
+  setInterval(loadSensors, 30000);
 })();

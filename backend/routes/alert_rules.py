@@ -24,6 +24,7 @@ ConditionName = Literal[
     "files_downloaded_gt",
     "distinct_ports_gt",
     "internal_decoy_contact",
+    "sensor_silent_gt",
 ]
 assert set(ConditionName.__args__) == set(CONDITIONS)  # keep the two lists in sync
 
@@ -67,7 +68,10 @@ async def list_rules(db: AsyncSession = Depends(get_db)):
     rules = (await db.execute(select(AlertRule).order_by(AlertRule.id))).scalars()
     return {
         "rules": [_rule_to_dict(r) for r in rules],
-        "conditions": {k: {"label": c.label, "scope": c.scope} for k, c in CONDITIONS.items()},
+        "conditions": {
+            k: {"label": c.label, "scope": c.scope, "uses_threshold": c.uses_threshold}
+            for k, c in CONDITIONS.items()
+        },
     }
 
 

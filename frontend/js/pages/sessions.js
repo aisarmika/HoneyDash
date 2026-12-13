@@ -48,10 +48,15 @@ const MITRE_MAP = {
     'MySQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
     'MSSQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
     'SIP Scanning':            { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
-    'Telnet Attack':           { id:'T1021.005', name:'Remote Services: VNC',             tactic:'Lateral Movement',  color:'#2980b9' },
+    'Telnet Attack':           { id:'T1110',     name:'Brute Force',                         tactic:'Credential Access',  color:'#e74c3c' },
     'Memcached Abuse':         { id:'T1498.002', name:'Reflection Amplification',         tactic:'Impact',            color:'#d35400' },
     'Elasticsearch Probe':     { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',   color:'#c0392b' },
     'PPTP VPN Probe':          { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
+    // Internal decoys (OpenCanary)
+    'LLMNR Poisoning':         { id:'T1557.001', name:'LLMNR/NBT-NS Poisoning',            tactic:'Credential Access', color:'#e74c3c' },
+    'SMB File Access':         { id:'T1039',     name:'Data from Network Shared Drive',    tactic:'Collection',        color:'#8e44ad' },
+    'Git Repository Access':   { id:'T1213.003', name:'Data from Code Repositories',       tactic:'Collection',        color:'#8e44ad' },
+    'Redis Command':           { id:'T1059',     name:'Command & Scripting Interpreter',   tactic:'Execution',         color:'#e67e22' },
 };
 // Keyword fallback so unmapped types (generic probes + the remote/friend
 // honeypot's custom attack_type strings) still resolve to a technique.
@@ -131,7 +136,7 @@ var sessionsTable;
 let sessionsRefreshTimer = null;
 
 function hasActiveFilters() {
-    return ['fSearch','fSeverity','fType','fProtocol','fSensor','fStart','fEnd']
+    return ['fSearch','fSeverity','fType','fProtocol','fSensor','fZone','fStart','fEnd']
         .some(id => (document.getElementById(id).value || '').trim());
 }
 
@@ -173,7 +178,7 @@ $(document).ready(function () {
 
     loadSessions();
     connectWebSocket();
-    $('#fSeverity,#fType,#fProtocol,#fSensor,#fStart,#fEnd').on('change', applyFilters);
+    $('#fSeverity,#fType,#fProtocol,#fSensor,#fZone,#fStart,#fEnd').on('change', applyFilters);
     document.getElementById('fSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilters(); });
     setDensity(localStorage.getItem('hd_density') || 'comfortable');
 });
@@ -186,6 +191,7 @@ function filterValues() {
         type:     document.getElementById('fType').value.toLowerCase(),
         protocol: document.getElementById('fProtocol').value.toLowerCase(),
         sensor:   document.getElementById('fSensor').value.toLowerCase(),
+        zone:     document.getElementById('fZone').value,
         start:    document.getElementById('fStart').value,
         end:      document.getElementById('fEnd').value,
     };
@@ -204,6 +210,7 @@ function sessionMatchesFilters(s) {
     if (f.severity && String(s.severity || '').toLowerCase() !== f.severity) return false;
     if (f.protocol && String(s.protocol || '').toLowerCase() !== f.protocol) return false;
     if (f.sensor && String(s.sensor || '').toLowerCase() !== f.sensor) return false;
+    if (f.zone && (s.zone || 'external') !== f.zone) return false;
     if (f.type && !matchesWords(s.attack_type, f.type)) return false;
     if (f.start && (!s.start_time || new Date(s.start_time) < new Date(f.start + 'T00:00:00'))) return false;
     if (f.end && (!s.start_time || new Date(s.start_time) > new Date(f.end + 'T23:59:59'))) return false;
@@ -223,6 +230,7 @@ function buildFilterQS() {
     const type     = document.getElementById('fType').value;
     const protocol = document.getElementById('fProtocol').value;
     const sensor   = document.getElementById('fSensor').value;
+    const zone     = document.getElementById('fZone').value;
     const start    = document.getElementById('fStart').value;
     const end      = document.getElementById('fEnd').value;
     const text     = document.getElementById('fSearch').value.trim();
@@ -230,6 +238,7 @@ function buildFilterQS() {
     if (type)     params.set('attack_type', type);
     if (protocol) params.set('protocol',    protocol);
     if (sensor)   params.set('sensor',      sensor);
+    if (zone)     params.set('zone',        zone);
     if (start)    params.set('start',        start);
     if (end)      params.set('end',          end);
     // Analysts search IPs, credentials and commands server-side; viewers only see
@@ -243,7 +252,7 @@ async function applyFilters() {
 }
 
 function resetFilters() {
-    ['fSeverity','fType','fProtocol','fSensor','fStart','fEnd'].forEach(id => document.getElementById(id).value = '');
+    ['fSeverity','fType','fProtocol','fSensor','fZone','fStart','fEnd'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('fSearch').value = '';
     document.getElementById('filterStatus').textContent = '';
     loadSessions();

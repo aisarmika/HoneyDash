@@ -141,6 +141,44 @@
               <button class="btn btn-sm btn-outline-secondary mt-2" data-action="reload-status"><i class="fas fa-sync-alt mr-1"></i>Refresh</button>
             </div>
           </div>
+          <div class="cfg-section">
+            <div class="cfg-header open" data-action="toggle-section">
+              <div class="cfg-icon" style="background:rgba(210,153,34,0.15);color:var(--hd-amber3)"><i class="fas fa-key"></i></div>
+              <div><div class="cfg-title">Sensors and keys</div><div class="cfg-sub">Each registered sensor has its own key, which decides its name and zone. A key is shown once.</div></div>
+              <span id="sensorsBadge" class="cfg-tag" style="background:rgba(255,255,255,0.07);color:var(--hd-text3)">…</span>
+              <i class="fas fa-chevron-down cfg-chevron"></i>
+            </div>
+            <div class="cfg-body open">
+              <div id="sharedKeyWarning" class="alert alert-warning py-2 small" style="display:none">
+                <i class="fas fa-exclamation-triangle mr-1"></i>The shared <code>SENSOR_API_KEY</code> is enabled: anyone who holds it can report as any
+                unregistered sensor. Once every sensor has its own key, remove it from <code>.env</code>.
+              </div>
+              <div class="row" data-min-role="admin">
+                <div class="col-md-3"><div class="form-group"><label for="sName">Sensor name</label><input type="text" id="sName" class="form-control" maxlength="64" placeholder="decoy-files-01"></div></div>
+                <div class="col-md-2"><div class="form-group"><label for="sZone">Zone</label>
+                  <select id="sZone" class="form-control"><option value="internal">Internal (decoy)</option><option value="external">External (honeypot)</option></select>
+                </div></div>
+                <div class="col-md-5"><div class="form-group"><label for="sDescription">Where it is <small class="text-muted">(optional)</small></label><input type="text" id="sDescription" class="form-control" maxlength="255" placeholder="File server VLAN, rack 2"></div></div>
+                <div class="col-md-2"><div class="form-group"><label>&nbsp;</label><button class="btn btn-success btn-block" data-action="register-sensor"><i class="fas fa-plus mr-1"></i>Register</button></div></div>
+              </div>
+              <div id="newKeyBox" class="alert alert-success py-2 small" style="display:none" role="status">
+                <div class="mb-1"><strong id="newKeyTitle"></strong> Copy it now: HoneyDash keeps only a fingerprint and cannot show it again.</div>
+                <div class="d-flex align-items-center">
+                  <code id="newKeyValue" class="flex-grow-1 mr-2" style="word-break:break-all;user-select:all"></code>
+                  <button class="btn btn-xs btn-outline-dark" data-action="copy-key"><i class="fas fa-copy mr-1"></i>Copy</button>
+                  <button class="btn btn-xs btn-outline-dark ml-1" data-action="hide-key">Done</button>
+                </div>
+              </div>
+              <table class="table table-sm table-bordered mt-1 mb-2">
+                <thead><tr><th>Sensor</th><th>Zone</th><th>Key</th><th>Last heard</th><th>Status</th><th data-min-role="admin">Actions</th></tr></thead>
+                <tbody id="sensorsBody"><tr><td colspan="6" class="text-center text-muted py-2">Loading sensors…</td></tr></tbody>
+              </table>
+              <p class="text-muted small mb-0">
+                Give the key to the sensor's forwarder (<code>SENSOR_API_KEY_FILE</code>; see <code>sensor/README.md</code>), or provision it with
+                <code>python -m backend.cli sensors ensure</code>. Rotating replaces the key at once; revoking stops the sensor and keeps its name reserved.
+              </p>
+            </div>
+          </div>
           <div class="cfg-section" data-min-role="admin">
             <div class="cfg-header" data-action="toggle-section">
               <div class="cfg-icon" style="background:rgba(57,211,187,0.12);color:var(--hd-teal3)"><i class="fas fa-file-import"></i></div>

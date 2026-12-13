@@ -29,6 +29,7 @@ PREFIX_ROLE = {
     "/api/remediation": "analyst",
     "/api/alert-rules": "analyst",
     "/api/system": "analyst",
+    "/api/sensors": "analyst",
     "/api/notifications": "admin",
     "/api/retention": "admin",
     "/api/upload": "admin",
@@ -46,6 +47,10 @@ ROUTE_ROLE = {
     ("POST", "/api/alert-rules"): "admin",
     ("PUT", "/api/alert-rules/{rule_id}"): "admin",
     ("DELETE", "/api/alert-rules/{rule_id}"): "admin",
+    ("POST", "/api/sensors"): "admin",
+    ("PUT", "/api/sensors/{sensor_id}"): "admin",
+    ("POST", "/api/sensors/{sensor_id}/rotate"): "admin",
+    ("POST", "/api/sensors/{sensor_id}/revoke"): "admin",
 }
 RANK = {"viewer": 0, "analyst": 1, "admin": 2}
 

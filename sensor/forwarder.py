@@ -15,6 +15,11 @@ runs on a minimal VM without pip. Two log formats are understood:
     export SENSOR_NAME=cowrie-vps-01                       # decoys: decoy-<name>
     python3 forwarder.py
 
+With a registered sensor's own key, HoneyDash takes the sensor's name and
+zone from the key, and the forwarder also sends a heartbeat every
+HEARTBEAT_SECONDS (default 60, 0 to disable) while the log file exists, so a
+quiet sensor is not mistaken for a dead one.
+
 Delivery is at-least-once: the read position is saved only after a batch is
 accepted, and the server de-duplicates replays, so restarts and network
 outages lose nothing and double-count nothing.
@@ -34,6 +39,7 @@ from pathlib import Path
 
 log = logging.getLogger("honeydash-forwarder")
 
+VERSION = "2"
 BATCH_MAX = 200  # server accepts up to 500
 READ_CHUNK = 256 * 1024
 FORMATS = ("cowrie", "opencanary")
@@ -102,6 +108,9 @@ class Forwarder:
         if not url.startswith("https://") and os.environ.get("ALLOW_HTTP") != "1":
             sys.exit("HONEYDASH_URL must use https:// (set ALLOW_HTTP=1 only for a local test)")
         self.url = url + "/api/ingest/batch"
+        self.heartbeat_url = url + "/api/ingest/heartbeat"
+        self.heartbeat_every = float(os.environ.get("HEARTBEAT_SECONDS", "60") or 0)
+        self.last_heartbeat = 0.0
         self.key = load_key()
         self.format = os.environ.get("LOG_FORMAT", "cowrie").strip().lower()
         if self.format not in FORMATS:
@@ -196,7 +205,9 @@ class Forwarder:
                 result = json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403, 503):
-                log.error("Rejected by HoneyDash (%s); check SENSOR_API_KEY", exc.code)
+                log.error(
+                    "Rejected by HoneyDash (%s): check the sensor's key (revoked or replaced?)", exc.code
+                )
             else:
                 log.warning("HoneyDash returned HTTP %s", exc.code)
             return False
@@ -207,9 +218,47 @@ class Forwarder:
             log.warning("%s event(s) rejected: %s", result["rejected"], result.get("errors", [])[:3])
         return True
 
+    def maybe_heartbeat(self) -> None:
+        """Tell HoneyDash this sensor is alive, at most every HEARTBEAT_SECONDS.
+
+        Only while the log file exists: a missing log means the sensor is
+        broken, and the resulting silence is what should raise the alarm.
+        """
+        if self.heartbeat_every <= 0 or time.monotonic() - self.last_heartbeat < self.heartbeat_every:
+            return
+        self.last_heartbeat = time.monotonic()
+        if not self.log_path.exists():
+            return
+        body = json.dumps({"forwarder": VERSION, "log_format": self.format}).encode()
+        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+            self.heartbeat_url,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json", "X-Sensor-Key": self.key},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+                result = json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                log.info("This HoneyDash does not accept heartbeats; not sending them")
+                self.heartbeat_every = 0
+            else:
+                log.warning("Heartbeat refused (HTTP %s)", exc.code)
+            return
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            log.warning("Heartbeat failed: %s", exc)
+            return
+        if not result.get("recorded"):
+            log.info(
+                "Heartbeats are ignored with the shared key (%s); not sending them", result.get("reason")
+            )
+            self.heartbeat_every = 0
+
     def run(self) -> None:
         backoff = 2.0
         while True:
+            self.maybe_heartbeat()
             if self.fh is None and not self.open_log():
                 time.sleep(5)
                 continue

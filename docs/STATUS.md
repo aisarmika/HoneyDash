@@ -3,8 +3,9 @@
 ## Current status (2026-12-13)
 
 Phases 2–5 of the plan in §8 are done, merged into `main` and pushed (the rewritten history
-replaced the old one on GitHub). CI is green on `main`. P6, internal decoys, is done on the
-branch `feature/internal-decoys` (local, not pushed or merged yet). Everything below the line
+replaced the old one on GitHub). P6, internal decoys, was merged through pull request #1; CI is
+green on `main`. P7, a key per sensor and heartbeats, is done on the branch
+`feature/sensor-keys` (local, not pushed yet). Everything below the line
 (§0–§8) is the original Phase 1 audit, kept as the record of what was found; commit IDs quoted
 there refer to the history before it was rewritten.
 
@@ -16,7 +17,8 @@ there refer to the history before it was rewritten.
 | P3 Tests | 100 pytest tests against PostgreSQL, no network (GeoIP/VT mocked): parsers, idempotency, collectors, enrichment, rules, full RBAC/redaction route matrix, API features, public anonymisation, ML detector, log upload. Coverage 76 % | `fdea42b` `18632f2` `a07d616` |
 | P4 Finish or cut | Alert triage new → acknowledged → resolved with notes, port-scan rule, attacker profile page, collector status panel (replaces the non-functional honeypot-config form), one sensor forwarder, AdminLTE pruned (~120 MB, 2,300 files), dead code removed, ruff + pre-commit | `62cff2a` `83e5fc3` `33eda77` `c7b15e5` `46bed58` |
 | P5 Docs & CI | README (architecture diagram, quick start, connecting a honeypot safely, limitations, screenshots, future web honeypot), refreshed compliance checklist, GitHub Actions (ruff, tests on PostgreSQL, pip-audit, Trivy image + secret scan) | `46bed58` `7292b64` |
-| P6 Internal decoys (branch `feature/internal-decoys`) | Zones: sensors matching `INTERNAL_SENSORS` (default `decoy-*`) are internal, always high severity, raise a new *Internal Decoy Contact* rule, are marked in the UI and never reach the public page (migration `0002`). OpenCanary support: `opencanary.*` event family, forwarder `LOG_FORMAT=opencanary`, forwarder image. `make lab`: staff and server networks with no route out, two OpenCanary decoys with forwarders, `make lab-attack` scripted intruder. CI builds and scans the sensor images, validates both compose setups, shellchecks scripts | `a0cdf3d` `0c4bf85` `5885d0a` `e7c6a9f` `a3395cf` `5f45abc` `48587db` `f70643c` `3eb0dbd` |
+| P6 Internal decoys (PR #1) | Zones: sensors matching `INTERNAL_SENSORS` (default `decoy-*`) are internal, always high severity, raise a new *Internal Decoy Contact* rule, are marked in the UI and never reach the public page (migration `0002`). OpenCanary support: `opencanary.*` event family, forwarder `LOG_FORMAT=opencanary`, forwarder image. `make lab`: staff and server networks with no route out, two OpenCanary decoys with forwarders, `make lab-attack` scripted intruder. CI builds and scans the sensor images, validates both compose setups, shellchecks scripts | `a0cdf3d` `0c4bf85` `5885d0a` `e7c6a9f` `a3395cf` `5f45abc` `48587db` `f70643c` `3eb0dbd` |
+| P7 Sensor keys and heartbeats (branch `feature/sensor-keys`) | Each registered sensor has its own key (`hds_…`, only its SHA-256 stored, shown once), which decides its name and zone; keys are replaced or revoked one at a time from *Data sources → Sensors and keys* or `python -m backend.cli sensors ensure`. The shared `SENSOR_API_KEY` still works for unregistered sensors but cannot use a registered name. Alerts store their zone (migration `0003`); alerts, sessions and events filter by zone. `POST /api/ingest/heartbeat`, sent by the forwarder every minute; the new *Sensor Silent* rule alerts once per silence when a sensor that sends heartbeats goes quiet (migration `0004` makes `alerts.src_ip` optional and adds the rule to existing installs). The lab provisions one key per decoy and no longer uses the shared key. Also: Telnet attacks mapped to T1110, decoy labels on Sessions, *SSH Brute Force* rule renamed *Login Brute Force* for new installs | `709527f` `455d0bd` `66f5a78` `efa176a` `83d262e` |
 | After publishing | First CI run caught a test fixture hidden by `.gitignore` (fixed); Trivy cache moved to a Docker volume; Node 24 actions; gitleaks allowlist for the fixed test keys; OpenStreetMap maps fixed (they showed "Access blocked" tiles because pages send no Referer) with attribution and a dark dashboard basemap; public-page country bars fixed; last charts moved to Chart.js 4 and Chart.js 2 removed | `9b52c97` `c99c74a` `81a568d` `0cac8bc` `b233583` `bd6b59c` `60d9543` |
 
 ### Audit blockers (§0) → resolution
@@ -33,7 +35,22 @@ there refer to the history before it was rewritten.
 
 ### How it was verified
 
-- **P6 (branch)**: `make test`: 143 passed (43 new: zones, migration `0002` on fresh and
+- **P7 (branch)**: `make test`: 173 passed (30 new: registration, key shown once and stored
+  hashed, RBAC on every sensor route, the key overriding the payload's name and zone, rotation,
+  revocation, the shared key refused for registered names, ingest off only without any key,
+  zone filters, the sensor list, migration `0003` back-filling alert zones, the CLI's
+  idempotency and file modes, heartbeats, *Sensor Silent* firing once per silence and not for
+  unwatched or revoked sensors, the forwarder's heartbeats). The lab was run end to end in a
+  scratch copy with the shared key **empty**: `lab-keys` registered both decoys, each forwarder
+  saw only its own key (read-only), heartbeats arrived, `make lab-attack` raised the usual
+  alerts under the registered names, and stopping one forwarder raised *Sensor Silent* (with a
+  1-minute test rule) with no source address. `make lab`'s `up --wait` exits 0 with the
+  one-shot container, re-runs keep the keys, and a first run with no backend image works.
+  Headless Firefox: 28 page loads as admin, analyst and viewer with no console errors, CSP
+  violations or failed requests; registering, showing the key once and revoking through the
+  panel; zone filters on Alerts and Sessions. Trivy: no fixable HIGH/CRITICAL in the backend or
+  forwarder images. ESLint: no errors (37 warnings, all unused `catch (e)` bindings, as before).
+- **P6**: `make test`: 143 passed (43 new: zones, migration `0002` on fresh and
   existing installs, models match migrations, OpenCanary mapping, forwarder, decoy attack from
   log line to alert, public page excludes internal data). The lab was run end to end in a
   scratch copy: `make lab` → `make lab-attack` produced SSH/MySQL/FTP/web brute force, Redis
@@ -41,8 +58,8 @@ there refer to the history before it was rewritten.
   public-page data, and no address for the host on the lab networks. Trivy: no fixable
   HIGH/CRITICAL in the forwarder or decoy images (after overriding OpenCanary's pinned Twisted,
   pyasn1, urllib3 and zope.interface). Headless Firefox: decoy badges on the dashboard, alerts and
-  sessions pages and in the live feed, no console errors. The new CI steps have not run on
-  GitHub yet (the branch is not pushed).
+  sessions pages and in the live feed, no console errors. CI passed on the pull request and
+  on `main` after the merge.
 - `make test` on `main`: 100 passed, also from a clean clone. `ruff check` / `ruff format --check`: clean.
   ESLint over `frontend/js`: no errors (only unused `catch (e)` bindings). `pre-commit run
   --all-files`: clean.
@@ -65,14 +82,19 @@ there refer to the history before it was rewritten.
 - Browser sessions use bearer tokens in `localStorage` (mitigated by escaping + CSP); `HttpOnly`
   cookies would be stronger.
 - No licence file: choose one before inviting reuse.
-- All sensors share one `SENSOR_API_KEY`, and a sensor names itself, so a stolen key could report
-  under any name, including a decoy's (next step: one key per sensor).
+- The shared `SENSOR_API_KEY` remains for the demo simulator and unregistered sensors; it cannot
+  use a registered name, but a deployment with only real sensors should leave it empty.
+- Sensor keys are bearer secrets: a copied key can send false events as its sensor until it is
+  revoked. Mutual TLS would bind a sensor to its host.
+- *Sensor Silent* only watches sensors that have sent at least one heartbeat (so older
+  forwarders never raise false alarms); a decoy that never came up is visible only as "never"
+  under *Last heard*.
 - The lab's intruder has an address on both lab networks (Docker cannot route between internal
   networks); the lab is not run in CI.
 
 ### Needs from you
 
-1. Review `feature/internal-decoys` and say whether to push it and open a pull request.
+1. Review `feature/sensor-keys` and say whether to push it and open a pull request.
 2. Optional housekeeping: delete the backup bundle
    `../HoneyDash-backup-before-history-rewrite-2026-12-13.bundle` (it still holds the old
    history).
@@ -81,7 +103,7 @@ there refer to the history before it was rewritten.
 ### Proposed next steps (internal-deception roadmap)
 
 1. ~~Decoy lab~~ and ~~decoy sensors with zones~~ (P6).
-2. One key per sensor, tied to its name and revocable on its own.
+2. ~~One key per sensor, tied to its name and revocable on its own~~, plus heartbeats (P7).
 3. Honeytokens: fake credentials, API keys and documents on real machines that alert when used.
 4. A web honeypot as a fake internal staff portal, using the existing `web.*` family.
 5. SIEM export (syslog/CEF/JSON) with a Wazuh demo.

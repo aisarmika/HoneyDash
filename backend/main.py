@@ -27,13 +27,14 @@ from .routes import (
     remediation,
     reports,
     retention,
+    sensors,
     sessions,
     system,
     upload,
     users,
     ws,
 )
-from .services.alerting import seed_default_rules
+from .services.alerting import seed_default_rules, start_sensor_watch
 from .services.broadcaster import start_stats_broadcaster
 from .services.cowrie_collector import start_cowrie_collector
 from .services.dionaea_collector import start_dionaea_collector
@@ -57,6 +58,7 @@ BACKGROUND_JOBS = (
     start_stats_broadcaster,
     start_retention_scheduler,
     start_ml_scheduler,
+    start_sensor_watch,
 )
 
 
@@ -143,6 +145,9 @@ app.include_router(attacker.router, prefix="/api/attacker", tags=["attacker"], d
 app.include_router(remediation.router, prefix="/api/remediation", tags=["remediation"], dependencies=analyst)
 app.include_router(alert_rules.router, prefix="/api/alert-rules", tags=["alert-rules"], dependencies=analyst)
 app.include_router(system.router, prefix="/api/system", tags=["system"], dependencies=analyst)
+app.include_router(
+    sensors.router, prefix="/api/sensors", tags=["sensors"], dependencies=analyst
+)  # changes: admin
 
 # Admins only
 app.include_router(

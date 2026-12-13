@@ -296,7 +296,17 @@
                     </select>
                 </div>
             </div>
-            <div class="col-md-9 d-flex align-items-end justify-content-end">
+            <div class="col-md-2">
+                <div class="form-group mb-0">
+                    <label for="fZone">Zone</label>
+                    <select id="fZone" class="form-control">
+                        <option value="">All zones</option>
+                        <option value="internal">Internal decoys</option>
+                        <option value="external">External honeypots</option>
+                    </select>
+                </div>
+            </div>
+            <div class="col-md-7 d-flex align-items-end justify-content-end">
                 <button class="btn btn-secondary btn-sm" data-action="reset-filters">
                     <i class="fas fa-redo mr-1"></i>Reset Filters
                 </button>

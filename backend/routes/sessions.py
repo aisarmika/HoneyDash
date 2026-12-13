@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -68,6 +69,7 @@ async def list_sessions(
     attack_type: str = Query("", max_length=64),
     protocol: str = Query("", max_length=20),
     sensor: str = Query("", max_length=64),
+    zone: Literal["", "internal", "external"] = Query(""),
     src_ip: str = Query("", max_length=64),
     search: str = Query("", alias="q", max_length=200),
     start: str = Query(""),  # ISO date, e.g. 2025-01-01
@@ -88,6 +90,8 @@ async def list_sessions(
         filters.append(func.lower(Session.protocol) == protocol.lower())
     if sensor:
         filters.append(func.lower(Session.sensor) == sensor.lower())
+    if zone:
+        filters.append(Session.zone == zone)
     if src_ip:
         filters.append(Session.src_ip.ilike(f"%{src_ip}%"))
     if search:

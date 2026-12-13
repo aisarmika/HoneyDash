@@ -24,10 +24,14 @@ Final-year project (cybersecurity), Universiti Utara Malaysia.
   feed over WebSocket, filterable per sensor.
 - **Collectors**: tails Cowrie's `cowrie.json` (rotation-safe) and polls Dionaea's SQLite
   database (all login attempts per connection, captured binaries → malware samples).
-- **Remote ingest API**: any honeypot can post events in batches with a sensor key
+- **Remote ingest API**: any honeypot can post events in batches
   ([docs/ingest-api.md](docs/ingest-api.md)); [`sensor/forwarder.py`](sensor/) ships a remote
   Cowrie or OpenCanary log over HTTPS. Event families `cowrie.*`, `dionaea.*`, `opencanary.*`
   and `web.*` are understood.
+- **A key per sensor**: each registered sensor has its own key, which decides its name and
+  zone, so a stolen key can only speak for its own sensor. Keys are stored as hashes and can be
+  replaced or revoked one at a time. Sensors send heartbeats, and a *Sensor Silent* alert fires
+  when a decoy goes quiet.
 - **Internal decoys**: sensors named in `INTERNAL_SENSORS` (default `decoy-*`) sit inside your
   network. Everything they report is high severity, raises an *Internal Decoy Contact* alert,
   is marked as a decoy in the UI and never appears on the public page.
@@ -170,8 +174,9 @@ machine it runs on as hostile.
    tunnel or a VPN (e.g. WireGuard/Tailscale), not a public port.
 3. **Ship logs out, never pull in.** On the honeypot host, run
    [`sensor/forwarder.py`](sensor/README.md): it reads `cowrie.json` and posts batches to
-   `/api/ingest/batch` over HTTPS with the `SENSOR_API_KEY` (keep it in a file readable only
-   by the forwarder's user). The honeypot never gets database or dashboard credentials.
+   `/api/ingest/batch` over HTTPS with the sensor's own key (register it under *Data sources*;
+   keep it in a file readable only by the forwarder's user). The honeypot never gets database
+   or dashboard credentials.
 4. **Expose only the ingest path**, if HoneyDash must be reachable from the sensor at all:
    a reverse proxy with TLS that forwards `/api/ingest/` and nothing else, ideally restricted
    to the sensor's IP. Request bodies are size-limited and validated.
@@ -180,7 +185,8 @@ machine it runs on as hostile.
    login.
 6. **Don't publish raw data.** Captured passwords and commands can contain other people's
    credentials and malware URLs; share only the anonymised public page.
-7. **Rotate `SENSOR_API_KEY`** if the honeypot host is ever compromised (assume it will be).
+7. **Revoke the sensor's key** if the honeypot host is ever compromised (assume it will be);
+   the other sensors keep working.
 
 `HONEYPOT_BIND=0.0.0.0` in `.env` makes the bundled Cowrie/Dionaea containers reachable from
 the network. Only do that on an isolated, disposable host.
@@ -195,12 +201,16 @@ alert. Nothing needs to be exposed to the internet for this.
   believable services: a NAS login page among file servers, SSH and MySQL among database
   servers. Put one or two in each subnet or VLAN and leave them out of asset inventories.
 - **Each decoy pushes its own log** to HoneyDash with `sensor/forwarder.py`
-  (`LOG_FORMAT=opencanary`, `SENSOR_NAME=decoy-<name>`). HoneyDash never connects to a decoy.
+  (`LOG_FORMAT=opencanary`), using its own key. HoneyDash never connects to a decoy.
+- **Each decoy sends a heartbeat** every minute. A decoy that stops (powered off, unplugged,
+  or tampered with) raises *Sensor Silent* after 10 minutes, so silence is not mistaken for
+  safety.
 - **HoneyDash stays on the management network**, reachable by analysts over the VPN; the
   decoys only need to reach its ingest URL through the firewall.
-- **Zones**: names matching `INTERNAL_SENSORS` are internal. Their events are always high
-  severity, the *Internal Decoy Contact* rule alerts once per session, and the public page
-  leaves them out. Private addresses are never sent to GeoIP or VirusTotal.
+- **Zones**: a registered decoy is internal because its key says so (unregistered sensors:
+  names matching `INTERNAL_SENSORS`). Internal events are always high severity, the
+  *Internal Decoy Contact* rule alerts once per session, alerts and sessions can be filtered by
+  zone, and the public page leaves them out. Private addresses are never sent to GeoIP or VirusTotal.
 
 `make lab` runs all of this on one machine: staff and server networks with no route out, two
 decoys, their forwarders, and `make lab-attack` for an intruder that scans and guesses
@@ -249,8 +259,11 @@ scripts/            init_env.py, test.sh, vendor.sh
   Classification is rule-based (attack type from the event mix) and the anomaly model is
   unsupervised, so "anomalous" means unusual, not necessarily human or malicious. Internal
   decoys don't have this problem, but they only see what reaches their own subnet.
-- **One sensor key.** All sensors share `SENSOR_API_KEY`, and a sensor names itself, so a
-  stolen key could report under any name (including a decoy's).
+- **The shared key still exists.** `SENSOR_API_KEY` (used by the demo) lets unregistered
+  sensors name themselves; it cannot use a registered sensor's name, but leave it empty once
+  every real sensor has its own key.
+- **Sensor keys are bearer secrets.** Someone who copies a decoy's key can send false events
+  as that decoy until the key is revoked; mutual TLS would bind a sensor to its host.
 - **The lab is not a router.** Docker cannot route between internal networks, so the lab's
   intruder has an address on both; in a real network a router or firewall sits in between.
 - **GeoIP is approximate**, and cloud/VPN exit nodes hide the real origin.
@@ -270,8 +283,6 @@ scripts/            init_env.py, test.sh, vendor.sh
   event family (`web.request`, `web.login`, `web.form`, `web.exploit`, `web.upload`,
   `web.command`), which the demo simulator already uses; a real web honeypot only needs to
   post those events ([docs/ingest-api.md](docs/ingest-api.md)).
-- **One key per sensor**, so a sensor's name is tied to its key and keys can be revoked one
-  at a time.
 - **Honeytokens**: fake credentials, API keys and documents planted on real machines, which
   alert when used.
 - **SIEM export** (syslog/CEF/JSON) so alerts can feed Wazuh, Splunk or Elastic.
