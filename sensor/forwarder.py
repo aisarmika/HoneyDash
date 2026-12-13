@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Forward a remote Cowrie honeypot's JSON log to HoneyDash.
+"""Forward a sensor's JSON log to HoneyDash.
 
-Runs on the honeypot host, tails cowrie.json and POSTs batches to
+Runs on the sensor host, tails a JSON-lines log and POSTs batches to
 /api/ingest/batch with the X-Sensor-Key header. Standard library only, so it
-runs on a minimal VM without pip.
+runs on a minimal VM without pip. Two log formats are understood:
+
+* ``cowrie`` (default): a Cowrie honeypot's cowrie.json
+* ``opencanary``: an OpenCanary decoy's log file
 
     export HONEYDASH_URL=https://honeydash.example.org
     export SENSOR_API_KEY_FILE=/etc/honeydash/sensor.key   # or SENSOR_API_KEY
-    export COWRIE_LOG_PATH=/home/cowrie/cowrie/var/log/cowrie/cowrie.json
-    export SENSOR_NAME=cowrie-vps-01
+    export LOG_FORMAT=cowrie                               # or opencanary
+    export LOG_PATH=/home/cowrie/cowrie/var/log/cowrie/cowrie.json
+    export SENSOR_NAME=cowrie-vps-01                       # decoys: decoy-<name>
     python3 forwarder.py
 
 Delivery is at-least-once: the read position is saved only after a batch is
@@ -32,6 +36,7 @@ log = logging.getLogger("honeydash-forwarder")
 
 BATCH_MAX = 200  # server accepts up to 500
 READ_CHUNK = 256 * 1024
+FORMATS = ("cowrie", "opencanary")
 
 
 def env(name: str, default: str | None = None) -> str:
@@ -49,6 +54,48 @@ def load_key() -> str:
     return key
 
 
+def cowrie_event(record: dict, sensor: str) -> dict | None:
+    if not str(record.get("eventid", "")).startswith("cowrie."):
+        return None
+    record["sensor"] = sensor
+    return record
+
+
+def opencanary_event(record: dict, sensor: str) -> dict | None:
+    """OpenCanary log record -> HoneyDash ingest event (None for service chatter).
+
+    HoneyDash interprets the ``logtype`` and ``logdata``; the forwarder only
+    wraps the record so it passes the ingest schema.
+    """
+    try:
+        logtype = int(record.get("logtype"))
+    except (TypeError, ValueError):
+        return None
+    src = record.get("src_host")
+    if logtype < 2000 or not isinstance(src, str) or not src:
+        return None  # start-up/heartbeat messages carry no attacker
+    event = {
+        "eventid": f"opencanary.{logtype}",
+        "src_ip": src,
+        "sensor": sensor,
+        "logtype": logtype,
+        "logdata": record.get("logdata") if isinstance(record.get("logdata"), dict) else {},
+        "dst_host": record.get("dst_host"),
+        "node_id": record.get("node_id"),
+    }
+    utc = record.get("utc_time")
+    if isinstance(utc, str) and utc:
+        event["timestamp"] = utc.replace(" ", "T", 1) + "Z"  # OpenCanary writes naive UTC
+    for key in ("src_port", "dst_port"):
+        port = record.get(key)
+        if isinstance(port, int) and 0 <= port <= 65535:  # port scans report -1
+            event[key] = port
+    return event
+
+
+CONVERTERS = {"cowrie": cowrie_event, "opencanary": opencanary_event}
+
+
 class Forwarder:
     def __init__(self) -> None:
         url = env("HONEYDASH_URL").rstrip("/")
@@ -56,8 +103,12 @@ class Forwarder:
             sys.exit("HONEYDASH_URL must use https:// (set ALLOW_HTTP=1 only for a local test)")
         self.url = url + "/api/ingest/batch"
         self.key = load_key()
-        self.sensor = env("SENSOR_NAME", "remote-cowrie")
-        self.log_path = Path(env("COWRIE_LOG_PATH"))
+        self.format = os.environ.get("LOG_FORMAT", "cowrie").strip().lower()
+        if self.format not in FORMATS:
+            sys.exit(f"LOG_FORMAT must be one of: {', '.join(FORMATS)}")
+        self.convert = CONVERTERS[self.format]
+        self.sensor = env("SENSOR_NAME", "remote-cowrie" if self.format == "cowrie" else None)
+        self.log_path = Path(env("LOG_PATH", os.environ.get("COWRIE_LOG_PATH")))
         self.state_path = Path(os.environ.get("STATE_FILE", "forwarder.state.json"))
         self.from_start = os.environ.get("FORWARD_EXISTING") == "1"
         self.fh = None
@@ -126,9 +177,9 @@ class Forwarder:
                 record = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(record, dict) and str(record.get("eventid", "")).startswith("cowrie."):
-                record["sensor"] = self.sensor
-                events.append(record)
+            event = self.convert(record, self.sensor) if isinstance(record, dict) else None
+            if event is not None:
+                events.append(event)
         return events, pos
 
     def send(self, events: list[dict]) -> bool:
