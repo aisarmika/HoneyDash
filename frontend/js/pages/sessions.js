@@ -89,11 +89,13 @@ function countryFlag(code) {
     return flag + ' ';
 }
 
-const SENSOR_CLASS = (name) => {
+const SENSOR_CLASS = (name, zone) => {
+    if (zone === 'internal') return 'sensor-decoy';
     const key = String(name || '').toLowerCase();
     return key.includes('cowrie') ? 'sensor-cowrie' : key.includes('dionaea') ? 'sensor-dionaea'
          : key ? 'sensor-remote' : 'sensor-unknown';
 };
+const DECOY_ICON = (zone) => zone === 'internal' ? '<i class="fas fa-shield-alt mr-1" title="Internal decoy"></i>' : '';
 
 function buildRow(s) {
     const ts = s.start_time ? new Date(s.start_time).toLocaleString() : '-';
@@ -107,7 +109,7 @@ function buildRow(s) {
         <td class="col-nowrap" style="font-size:11px" data-order="${esc(s.start_time || '')}">${esc(ts)}</td>
         <td><code>${esc(s.src_ip)}</code></td>
         <td class="country-cell" style="font-size:11px">${country}</td>
-        <td><span class="sensor-badge ${SENSOR_CLASS(s.sensor)}">${esc(s.sensor || '-')}</span></td>
+        <td><span class="sensor-badge ${SENSOR_CLASS(s.sensor, s.zone)}">${DECOY_ICON(s.zone)}${esc(s.sensor || '-')}</span></td>
         <td>${protoBadge(s.protocol || 'ssh')}</td>
         <td style="font-size:11px">${esc(s.attack_type || '-')}${mitreBadge(s.attack_type)}</td>
         <td>${esc(s.dst_port || '-')}</td>

@@ -195,6 +195,7 @@ def alert_to_dict(a: Alert) -> dict:
         "session_id": a.session_id,
         "src_ip": a.src_ip,
         "sensor": a.sensor,
+        "zone": zones.zone_for(a.sensor),
         "attack_type": a.attack_type,
         "severity": a.severity,
         "details": a.details,

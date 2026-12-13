@@ -491,6 +491,7 @@ label {
 .sensor-dionaea { background:rgba(185,28,28,.15);  color:#f85149; border:1px solid rgba(185,28,28,.3); }
 .sensor-remote  { background:rgba(110,64,201,.15); color:#a371f7; border:1px solid rgba(110,64,201,.3); }
 .sensor-unknown { background:rgba(110,118,129,.15);color:#8b949e; border:1px solid rgba(110,118,129,.25); }
+.sensor-decoy   { background:rgba(210,153,34,.15); color:#e3b341; border:1px solid rgba(210,153,34,.35); }
 
 /* ── Modals ─────────────────────────────────────────────────────────── */
 .modal-content {

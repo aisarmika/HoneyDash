@@ -143,3 +143,14 @@ async def test_fresh_install_seeds_decoy_rule_once(rules):
             select(func.count(AlertRule.id)).where(AlertRule.condition == "internal_decoy_contact")
         )
     assert n == 1
+
+
+async def test_lists_report_zone(client, auth, rules):
+    await ingest(client, "decoy-files-03", "10.66.20.5", eventid="web.login.failed", username="admin")
+    await ingest(client, "web-01", "203.0.113.20")
+    for path in ("/api/events", "/api/sessions", "/api/alerts"):
+        items = (await client.get(path, headers=auth("viewer"))).json()["items"]
+        zones_by_sensor = {i["sensor"]: i["zone"] for i in items}
+        assert zones_by_sensor["decoy-files-03"] == "internal", path
+        if path != "/api/alerts":  # the external page view raises no alert
+            assert zones_by_sensor["web-01"] == "external", path

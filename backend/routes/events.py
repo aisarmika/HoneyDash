@@ -29,6 +29,7 @@ def _event_to_dict(ev: Event, enrich: IPEnrichment | None) -> dict:
         "download_url": ev.download_url,
         "severity": ev.severity,
         "attack_type": ev.attack_type,
+        "zone": ev.zone,
         "country": enrich.country if enrich else None,
         "country_code": enrich.country_code if enrich else None,
         "city": enrich.city if enrich else None,

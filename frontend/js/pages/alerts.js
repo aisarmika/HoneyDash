@@ -70,7 +70,9 @@
 
   function row(a) {
     const sensorKey = String(a.sensor || '').toLowerCase();
-    const sensorCls = sensorKey.includes('cowrie') ? 'sensor-cowrie' : sensorKey.includes('dionaea') ? 'sensor-dionaea' : sensorKey ? 'sensor-remote' : 'sensor-unknown';
+    const sensorCls = a.zone === 'internal' ? 'sensor-decoy'
+      : sensorKey.includes('cowrie') ? 'sensor-cowrie' : sensorKey.includes('dionaea') ? 'sensor-dionaea' : sensorKey ? 'sensor-remote' : 'sensor-unknown';
+    const decoyIcon = a.zone === 'internal' ? '<i class="fas fa-shield-alt mr-1" title="Internal decoy"></i>' : '';
     return (
       '<tr data-id="' + HD.num(a.id) + '" class="' + (a.status === 'resolved' ? 'acknowledged' : '') + '">' +
       '<td style="white-space:nowrap" title="' + esc(HD.fmtTime(a.created_at)) + '">' + esc(HD.timeAgo(a.created_at)) + '</td>' +
@@ -78,7 +80,7 @@
       '<td><code>' + esc(a.src_ip) + '</code></td>' +
       '<td>' + (a.country ? esc(a.country) : '<span class="text-muted">-</span>') + '</td>' +
       '<td style="font-size:12px">' + esc(a.details || '') + '</td>' +
-      '<td><span class="sensor-badge ' + sensorCls + '">' + esc(a.sensor || '-') + '</span></td>' +
+      '<td><span class="sensor-badge ' + sensorCls + '">' + decoyIcon + esc(a.sensor || '-') + '</span></td>' +
       '<td>' + HD.sevBadge(a.severity) + '</td>' +
       '<td class="status-cell">' + statusCell(a) + '</td>' +
       '<td class="investigation-actions" style="white-space:nowrap">' + actionsCell(a) + '</td>' +
