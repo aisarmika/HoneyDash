@@ -184,7 +184,7 @@ class Alert(Base):
         nullable=True,
         index=True,
     )
-    src_ip = Column(String, nullable=False, index=True)
+    src_ip = Column(String, nullable=True, index=True)  # None for sensor-health alerts
     sensor = Column(String, nullable=True)
     attack_type = Column(String, nullable=True)
     severity = Column(String(10), nullable=False, index=True)

@@ -24,6 +24,7 @@ ConditionName = Literal[
     "files_downloaded_gt",
     "distinct_ports_gt",
     "internal_decoy_contact",
+    "sensor_silent_gt",
 ]
 assert set(ConditionName.__args__) == set(CONDITIONS)  # keep the two lists in sync
 

@@ -100,10 +100,11 @@ async def send_email(cfg: NotificationConfig, subject: str, body: str) -> tuple[
 async def notify_alert(
     rule_name: str,
     session_id: str,
-    src_ip: str,
+    src_ip: str | None,
     severity: str,
     attack_type: str | None,
     details: str = "",
+    sensor: str | None = None,
 ) -> None:
     """Fan an alert out to every enabled channel (called for new alerts only)."""
     cfg = await get_config()
@@ -114,12 +115,15 @@ async def notify_alert(
 
     now = datetime.now(UTC).isoformat()
     attack = attack_type or "Unknown"
+    source = src_ip or "-"
+    origin = f"from {src_ip}" if src_ip else f"on {sensor or 'a sensor'}"
     payload = {
         "source": "HoneyDash",
         "timestamp": now,
         "rule": rule_name,
         "session_id": session_id,
         "src_ip": src_ip,
+        "sensor": sensor,
         "severity": severity,
         "attack_type": attack,
         "details": details,
@@ -135,7 +139,8 @@ async def notify_alert(
         text = (
             f"[{e(severity.upper())}] <b>HoneyDash alert</b>\n"
             f"<b>Rule:</b> {e(rule_name)}\n"
-            f"<b>Source:</b> <code>{e(src_ip)}</code>\n"
+            f"<b>Source:</b> <code>{e(source)}</code>\n"
+            f"<b>Sensor:</b> {e(sensor or '-')}\n"
             f"<b>Attack:</b> {e(attack)}\n"
             f"<b>Details:</b> {e(details or '-')}\n"
             f"<b>Time:</b> {e(now)}"
@@ -144,13 +149,14 @@ async def notify_alert(
         logger.info("Telegram notification: %s", msg)
 
     if cfg.email_enabled and cfg.email_to and cfg.email_host:
-        subject = f"HoneyDash alert: {severity.upper()} {rule_name} from {src_ip}"
+        subject = f"HoneyDash alert: {severity.upper()} {rule_name} {origin}"
         body = (
             "HoneyDash alert\n"
             "===============\n"
             f"Rule:      {rule_name}\n"
             f"Severity:  {severity.upper()}\n"
-            f"Source IP: {src_ip}\n"
+            f"Source IP: {source}\n"
+            f"Sensor:    {sensor or '-'}\n"
             f"Attack:    {attack}\n"
             f"Session:   {session_id}\n"
             f"Details:   {details or '-'}\n"

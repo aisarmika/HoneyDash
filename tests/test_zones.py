@@ -133,7 +133,7 @@ async def test_migration_adds_decoy_rule_to_existing_installs():
         await conn.run_sync(_alembic, command.upgrade, "head")
     async with AsyncSessionLocal() as db:
         conditions = sorted((await db.execute(select(AlertRule.condition))).scalars())
-    assert conditions == ["internal_decoy_contact", "login_attempts_gt"]
+    assert conditions == ["internal_decoy_contact", "login_attempts_gt", "sensor_silent_gt"]
 
 
 async def test_fresh_install_seeds_decoy_rule_once(rules):

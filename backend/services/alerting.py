@@ -8,6 +8,7 @@ re-processing data never duplicates alerts or notifications.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..database import AsyncSessionLocal
-from ..models import Alert, AlertRule, Session
+from ..models import Alert, AlertRule, Sensor, Session
 from . import zones
 from .normalizer import utcnow
 
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Condition:
     label: str
-    scope: str  # "session" | "source"
+    scope: str  # "session" | "source" | "sensor"
     uses_threshold: bool = True
 
 
@@ -40,6 +41,7 @@ CONDITIONS: dict[str, Condition] = {
     "internal_decoy_contact": Condition(
         "Any contact with an internal decoy", "session", uses_threshold=False
     ),
+    "sensor_silent_gt": Condition("Registered sensor silent for more than (minutes)", "sensor"),
 }
 
 DEFAULT_PORT_SCAN_WINDOW = 10  # minutes
@@ -62,7 +64,9 @@ DEFAULT_RULES = [
         "threshold": 0,
         "severity": "high",
     },
+    {"name": "Sensor Silent", "condition": "sensor_silent_gt", "threshold": 10, "severity": "high"},
 ]
+SENSOR_WATCH_SECONDS = 60
 
 _RULE_CACHE_SECONDS = 5.0
 _rule_cache: tuple[float, list[AlertRule]] | None = None
@@ -124,8 +128,10 @@ async def evaluate(
             if cond.scope == "session":
                 reason = session_rule_hit(rule, sess)
                 key = f"rule:{rule.id}:session:{session_id}"
-            else:
+            elif cond.scope == "source":
                 reason, key = await _source_rule_hit(db, rule, src_ip, at)
+            else:  # sensor rules run on a timer (check_silent_sensors)
+                continue
             if not reason:
                 continue
             alert_id = (
@@ -185,6 +191,79 @@ async def _source_rule_hit(db, rule: AlertRule, src_ip: str, at: datetime) -> tu
     return None, key
 
 
+async def check_silent_sensors(*, now: datetime | None = None, live: bool = True) -> list[Alert]:
+    """Alert on registered sensors whose heartbeats and events have stopped.
+
+    Only sensors that have sent at least one heartbeat are watched, so a
+    sensor whose forwarder predates heartbeats never raises a false alarm.
+    One alert per silence: the dedup key includes the last time it was heard.
+    """
+    now = now or utcnow()
+    created: list[Alert] = []
+    async with AsyncSessionLocal() as db:
+        rules = [r for r in await _enabled_rules(db) if r.condition == "sensor_silent_gt"]
+        if not rules:
+            return created
+        watched = (
+            (
+                await db.execute(
+                    select(Sensor).where(Sensor.revoked_at.is_(None), Sensor.last_heartbeat_at.is_not(None))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for rule in rules:
+            limit = max(rule.threshold or 0, 1)
+            for sensor in watched:
+                last = max(t for t in (sensor.last_seen_at, sensor.last_heartbeat_at) if t)
+                silent_for = now - last
+                if silent_for <= timedelta(minutes=limit):
+                    continue
+                heard = int(last.replace(tzinfo=UTC).timestamp())
+                alert_id = (
+                    await db.execute(
+                        pg_insert(Alert)
+                        .values(
+                            dedup_key=f"rule:{rule.id}:sensor:{sensor.id}:{heard}",
+                            rule_id=rule.id,
+                            rule_name=rule.name,
+                            session_id=None,
+                            src_ip=None,
+                            sensor=sensor.name,
+                            zone=sensor.zone,
+                            attack_type=None,
+                            severity=rule.severity,
+                            details=(
+                                f"nothing from {sensor.name} for {int(silent_for.total_seconds() // 60)} min "
+                                f"(threshold {limit}); last heard {last.isoformat(timespec='seconds')}Z"
+                            ),
+                            status="new",
+                            created_at=utcnow(),
+                        )
+                        .on_conflict_do_nothing(index_elements=["dedup_key"])
+                        .returning(Alert.id)
+                    )
+                ).scalar_one_or_none()
+                if alert_id is not None:
+                    created.append(await db.get(Alert, alert_id))
+        await db.commit()
+    for alert in created:
+        logger.warning("Rule %r fired for sensor %s: %s", alert.rule_name, alert.sensor, alert.details)
+        if live:
+            await _announce(alert)
+    return created
+
+
+async def start_sensor_watch() -> None:
+    while True:
+        await asyncio.sleep(SENSOR_WATCH_SECONDS)
+        try:
+            await check_silent_sensors()
+        except Exception:
+            logger.exception("Checking for silent sensors failed")
+
+
 def alert_to_dict(a: Alert) -> dict:
     def iso(dt):
         return dt.isoformat() + "Z" if dt else None
@@ -220,6 +299,7 @@ async def _announce(alert: Alert) -> None:
             rule_name=alert.rule_name,
             session_id=alert.session_id or "",
             src_ip=alert.src_ip,
+            sensor=alert.sensor,
             severity=alert.severity,
             attack_type=alert.attack_type,
             details=alert.details or "",

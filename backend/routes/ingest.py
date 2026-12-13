@@ -1,7 +1,8 @@
 """Remote sensor ingest.
 
-POST /api/ingest/event   one JSON event
-POST /api/ingest/batch   JSON array of up to 500 events
+POST /api/ingest/event      one JSON event
+POST /api/ingest/batch      JSON array of up to 500 events
+POST /api/ingest/heartbeat  "still here" from a registered sensor (body ignored)
 
 Authentication: ``X-Sensor-Key``, either a registered sensor's own key
 (the sensor's name and zone then come from its registration) or the shared
@@ -167,3 +168,14 @@ async def ingest_batch(request: Request, x_sensor_key: str | None = Header(defau
         "total": len(body),
         "errors": errors,
     }
+
+
+@router.post("/heartbeat")
+async def heartbeat(x_sensor_key: str | None = Header(default=None)):
+    """Marks a registered sensor as alive. Quiet is normal for a decoy, so
+    without heartbeats a working decoy and a dead one look the same."""
+    identity = await _authenticate(x_sensor_key)
+    if not identity.registered:
+        return {"recorded": False, "reason": "heartbeats need a registered sensor's own key"}
+    await sensors.touch(identity.sensor_id, heartbeat=True)
+    return {"recorded": True, "sensor": identity.name}

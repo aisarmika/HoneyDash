@@ -34,7 +34,7 @@ from .routes import (
     users,
     ws,
 )
-from .services.alerting import seed_default_rules
+from .services.alerting import seed_default_rules, start_sensor_watch
 from .services.broadcaster import start_stats_broadcaster
 from .services.cowrie_collector import start_cowrie_collector
 from .services.dionaea_collector import start_dionaea_collector
@@ -58,6 +58,7 @@ BACKGROUND_JOBS = (
     start_stats_broadcaster,
     start_retention_scheduler,
     start_ml_scheduler,
+    start_sensor_watch,
 )
 
 
