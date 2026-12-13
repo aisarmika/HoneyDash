@@ -379,7 +379,13 @@ var TARGET_LAT = 6.1, TARGET_LNG = 100.4;
 
 function initMap() {
   map = L.map('attack-map').setView([20,0], 2);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution:'© OpenStreetMap contributors', maxZoom:8 }).addTo(map);
+  // OpenStreetMap's tile policy needs a Referer and visible attribution. The page
+  // itself sends no Referer (nginx), so only tile requests send the origin.
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 8,
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
   initArcCanvas();
   map.on('move zoom resize', resizeArcCanvas);
 }

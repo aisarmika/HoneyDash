@@ -85,8 +85,14 @@ function initMap() {
     document.getElementById('public-map').innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:#8b949e">Map library unavailable</div>';
     return;
   }
-  pubMap = L.map('public-map', { zoomControl: true, attributionControl: false }).setView([20, 0], 2);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(pubMap);
+  pubMap = L.map('public-map', { zoomControl: true }).setView([20, 0], 2);
+  // OpenStreetMap's tile policy needs a Referer and visible attribution. The page
+  // itself sends no Referer (nginx), so only tile requests send the origin.
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 8,
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(pubMap);
   // Darken tiles via CSS (same as main dashboard)
   document.getElementById('public-map').style.filter = 'invert(1) hue-rotate(180deg) brightness(0.85) saturate(0.9)';
 }
