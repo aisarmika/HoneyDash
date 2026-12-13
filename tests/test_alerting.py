@@ -52,8 +52,8 @@ async def test_brute_force_threshold(rules):
         )
         await store_event(ev, live=False, enrich=False)
         if i == 9:
-            assert not [a for a in await alerts() if a.rule_name == "SSH Brute Force"]
-    hits = [a for a in await alerts() if a.rule_name == "SSH Brute Force"]
+            assert not [a for a in await alerts() if a.rule_name == "Login Brute Force"]
+    hits = [a for a in await alerts() if a.rule_name == "Login Brute Force"]
     assert len(hits) == 1 and hits[0].session_id == "brute01" and hits[0].severity == "high"
 
 

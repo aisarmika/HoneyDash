@@ -48,10 +48,15 @@ const MITRE_MAP = {
     'MySQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
     'MSSQL Brute Force':       { id:'T1110.001', name:'Brute Force: Password Guessing',   tactic:'Credential Access', color:'#e74c3c' },
     'SIP Scanning':            { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
-    'Telnet Attack':           { id:'T1021.005', name:'Remote Services: VNC',             tactic:'Lateral Movement',  color:'#2980b9' },
+    'Telnet Attack':           { id:'T1110',     name:'Brute Force',                         tactic:'Credential Access',  color:'#e74c3c' },
     'Memcached Abuse':         { id:'T1498.002', name:'Reflection Amplification',         tactic:'Impact',            color:'#d35400' },
     'Elasticsearch Probe':     { id:'T1190',     name:'Exploit Public-Facing Application', tactic:'Initial Access',   color:'#c0392b' },
     'PPTP VPN Probe':          { id:'T1046',     name:'Network Service Discovery',         tactic:'Discovery',         color:'#27ae60' },
+    // Internal decoys (OpenCanary)
+    'LLMNR Poisoning':         { id:'T1557.001', name:'LLMNR/NBT-NS Poisoning',            tactic:'Credential Access', color:'#e74c3c' },
+    'SMB File Access':         { id:'T1039',     name:'Data from Network Shared Drive',    tactic:'Collection',        color:'#8e44ad' },
+    'Git Repository Access':   { id:'T1213.003', name:'Data from Code Repositories',       tactic:'Collection',        color:'#8e44ad' },
+    'Redis Command':           { id:'T1059',     name:'Command & Scripting Interpreter',   tactic:'Execution',         color:'#e67e22' },
 };
 // Keyword fallback so unmapped types (generic probes + the remote/friend
 // honeypot's custom attack_type strings) still resolve to a technique.

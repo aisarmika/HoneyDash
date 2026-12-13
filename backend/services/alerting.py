@@ -45,7 +45,7 @@ CONDITIONS: dict[str, Condition] = {
 DEFAULT_PORT_SCAN_WINDOW = 10  # minutes
 
 DEFAULT_RULES = [
-    {"name": "SSH Brute Force", "condition": "login_attempts_gt", "threshold": 10, "severity": "high"},
+    {"name": "Login Brute Force", "condition": "login_attempts_gt", "threshold": 10, "severity": "high"},
     {"name": "Successful Login", "condition": "login_success", "threshold": 1, "severity": "high"},
     {"name": "Command Execution", "condition": "commands_run_gt", "threshold": 0, "severity": "medium"},
     {"name": "Malware Download", "condition": "files_downloaded_gt", "threshold": 0, "severity": "high"},
