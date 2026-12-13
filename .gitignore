@@ -33,6 +33,8 @@ node_modules/
 *.sqlite-journal
 cowrie.json
 cowrie.json.*
+# Synthetic test fixture (documentation IPs only), not captured data.
+!tests/samples/cowrie.json
 *.mmdb
 data/
 
