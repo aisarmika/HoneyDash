@@ -131,6 +131,9 @@ PROTOCOL_LABELS = {
     "upnp": "UPnP",
     "nfs": "NFS",
     "wins": "WINS",
+    "redis": "Redis",
+    "mongodb": "MongoDB",
+    "git": "Git",
 }
 # Connection-only severity per protocol (exploit-prone services rank higher).
 _PROBE_SEVERITY = {"smb": "medium", "mssql": "medium"}
@@ -597,11 +600,15 @@ def _from_opencanary_payload(data: dict[str, Any], base: dict[str, Any]) -> Norm
     username = _canary_value(logdata.get("USERNAME"))
     password = _canary_value(logdata.get("PASSWORD") or logdata.get("VNC Password"))
     password = password or logdata.get("COMMUNITY_STRING")
+    if logtype == 8001:
+        password = None  # MySQL sends a salted hash, never the password itself
     command = None
-    if spec.counter == COMMAND:
-        command = " ".join(str(logdata.get(k) or "") for k in ("CMD", "ARGS")).strip() or None
-    url = logdata.get("PATH") or logdata.get("REPO")
     counter = spec.counter
+    if counter == COMMAND:
+        command = " ".join(str(logdata.get(k) or "") for k in ("CMD", "ARGS")).strip() or None
+        if command is None:  # an empty line, e.g. from a scanner's probe
+            counter, attack_type = None, f"{_proto_label(protocol)} Probe"
+    url = logdata.get("PATH") or logdata.get("REPO")
     if logtype == 14001 and username:  # RDP connection that carried a user name
         counter, attack_type = LOGIN_FAILED, "RDP Brute Force"
 

@@ -102,12 +102,15 @@ maps the log type:
 | 4000 | `SSH Connect` | probe |
 | 6002, 9003, 18001–18005 | `<Protocol> Probe` (TCP banners are named by port) | probe |
 | 5001–5005 | `Port Scan`, `Nmap … Scan` | scan |
-| 17001 | `Redis Command` (`CMD ARGS`) | command |
+| 17001 | `Redis Command` (`CMD ARGS`); an empty line is a `Redis Probe` | command |
 | 16001 | `Git Repository Access` | medium |
 | 5000 | `SMB File Access` | high |
 | 19001 | `LLMNR Poisoning` | high |
 | 10001, 11001, 13001, 15001 | TFTP, NTP, SNMP and SIP probes | probe |
 | anything else from 2000 up | `Decoy Interaction` | medium |
+
+MySQL clients send a salted hash rather than the password, so for MySQL only
+the user name is stored (the hash stays in the raw event).
 
 Start-up messages (1000–1006), the SSH version banner (4001), the FTP
 "auth started" line (2001) and HTTP redirects (3003) are ignored. Events

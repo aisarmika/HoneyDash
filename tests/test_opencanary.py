@@ -211,6 +211,10 @@ def test_opencanary_fields():
     assert redis.command == "CONFIG SET dir /var/spool/cron"
     web = normalise(canary(3000, {"PATH": "/admin/backup.zip"}, dst_port=80))
     assert web.url == "/admin/backup.zip"
+    probe = normalise(canary(17001, {"CMD": "", "ARGS": ""}, dst_port=6379))  # nmap -sV
+    assert (probe.attack_type, probe.counter, probe.command) == ("Redis Probe", None, None)
+    mysql = normalise(canary(8001, {"USERNAME": "root", "PASSWORD": "c2e96b96"}, dst_port=3306))
+    assert (mysql.username, mysql.password) == ("root", None)  # only a salted hash is sent
     git = normalise(canary(16001, {"REPO": "infra.git"}, dst_port=9418))
     assert git.url == "infra.git"
     snmp = normalise(canary(13001, {"COMMUNITY_STRING": "public"}, dst_port=161))
