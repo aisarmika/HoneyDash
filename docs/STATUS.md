@@ -1,8 +1,9 @@
 # HoneyDash — Project Status
 
-## Current status (2026-12-13, branch `portfolio-cleanup`)
+## Current status (2026-12-13, `main`)
 
-Phases 2–5 of the plan in §8 are done. Everything below the line (§0–§8) is the original
+Phases 2–5 of the plan in §8 are done, merged into `main` and pushed (the rewritten history
+replaced the old one on GitHub). CI is green. Everything below the line (§0–§8) is the original
 Phase 1 audit, kept as the record of what was found; commit IDs quoted there refer to the
 history before it was rewritten.
 
@@ -11,9 +12,10 @@ history before it was rewritten.
 | P0 Safe to run | Secrets untracked, `.env.example` + `make env` generate random secrets, backend refuses default/placeholder secrets, no default admin password, hash-pinned lockfiles, compose bound to `127.0.0.1`, honeypots/GeoIP/demo as opt-in profiles, healthchecks, non-root containers, demo seed + live simulator | `f687c26` `c45d271` `8ae1037` `da38739` `03261b9` |
 | P1 Security | `require_role` on every router, viewer redaction (REST and WebSocket), token versioning, login throttling, CORS allow-list, security headers, SSRF guard, encrypted write-only notification secrets, Pydantic ingest schema with constant-time key check, CSV formula escaping; frontend escapes every value, no inline scripts, strict CSP, vendored libraries | `644a661` `d7cf153` `f648995` `c7b15e5` |
 | P2 Pipeline | One normaliser, idempotent event store, rotation-safe Cowrie tailer, Dionaea multi-login and downloads → `malware_samples`, `web.*` family for future web honeypots, gap-free timelines, MaxMind GeoLite2, VirusTotal queue (4/min + daily quota), Alembic, Redis dropped | `ce80ea6` `855a8a0` `cfb07f0` `5c006ea` |
-| P3 Tests | 94 pytest tests against PostgreSQL, no network (GeoIP/VT mocked): parsers, idempotency, collectors, enrichment, rules, full RBAC/redaction route matrix, API features, public anonymisation. Coverage 74 % | `fdea42b` `18632f2` |
+| P3 Tests | 100 pytest tests against PostgreSQL, no network (GeoIP/VT mocked): parsers, idempotency, collectors, enrichment, rules, full RBAC/redaction route matrix, API features, public anonymisation, ML detector, log upload. Coverage 76 % | `fdea42b` `18632f2` `a07d616` |
 | P4 Finish or cut | Alert triage new → acknowledged → resolved with notes, port-scan rule, attacker profile page, collector status panel (replaces the non-functional honeypot-config form), one sensor forwarder, AdminLTE pruned (~120 MB, 2,300 files), dead code removed, ruff + pre-commit | `62cff2a` `83e5fc3` `33eda77` `c7b15e5` `46bed58` |
 | P5 Docs & CI | README (architecture diagram, quick start, connecting a honeypot safely, limitations, screenshots, future web honeypot), refreshed compliance checklist, GitHub Actions (ruff, tests on PostgreSQL, pip-audit, Trivy image + secret scan) | `46bed58` `7292b64` |
+| After publishing | First CI run caught a test fixture hidden by `.gitignore` (fixed); Trivy cache moved to a Docker volume; Node 24 actions; gitleaks allowlist for the fixed test keys; OpenStreetMap maps fixed (they showed "Access blocked" tiles because pages send no Referer) with attribution and a dark dashboard basemap; public-page country bars fixed; last charts moved to Chart.js 4 and Chart.js 2 removed | `9b52c97` `c99c74a` `81a568d` `0cac8bc` `b233583` `bd6b59c` `60d9543` |
 
 ### Audit blockers (§0) → resolution
 
@@ -23,40 +25,42 @@ history before it was rewritten.
 | 2 | Stored XSS from honeypot data | All rendering escaped, URLs defanged, strict CSP `script-src 'self'`; checked in a browser with hostile sample data |
 | 3 | Committed JWT secret | `.env` untracked and purged from history; startup refuses default or short secrets |
 | 4 | Default `admin`/`admin` | Random first-run password from `make env`; no fallback |
-| 5 | Real secrets in git history | History rewritten locally (filter-repo); **not pushed yet**, see "Needs from you" |
+| 5 | Real secrets in git history | History rewritten (filter-repo) and force-pushed; a gitleaks scan of the full new history finds nothing. The old values must still be rotated, see "Needs from you" |
 | 6 | RBAC mostly missing | Every route has a minimum role; a test walks all routes and fails if one is unclassified |
 | 7 | Ingestion stopped at log rotation | Inode/truncation-aware tailer with saved position; tested |
 
 ### How it was verified
 
-- `make test`: 94 passed. `ruff check` / `ruff format --check`: clean. ESLint (`no-undef`) over
-  `frontend/js`: clean.
+- `make test`: 100 passed, also from a clean clone. `ruff check` / `ruff format --check`: clean.
+  ESLint over `frontend/js`: no errors (only unused `catch (e)` bindings). `pre-commit run
+  --all-files`: clean.
+- **GitHub Actions**: lint, tests (PostgreSQL), pip-audit and the image/secret scans all pass on
+  `main`, with no warnings.
 - **Fresh clone**: `git clone` → `make env` → `make demo` came up in ~90 s, seeded 10,295 events,
   the printed admin login worked, and only the dashboard port listened (on `127.0.0.1`).
 - **Browser**: headless Firefox signed in as admin, analyst and viewer and opened every page plus
   `public.html` (28 page loads): no console errors, no CSP violations, no failed requests; role
-  redirects correct; the viewer sees masked IPs and `[redacted]` credentials.
+  redirects correct; the viewer sees masked IPs and `[redacted]` credentials. Full-page
+  screenshots checked by eye for the maps, charts and bars.
 - **Supply chain**: `pip-audit` on both lockfiles: no known vulnerabilities. Trivy 0.77: no fixable
-  HIGH/CRITICAL in either image; no secrets in the working tree.
+  HIGH/CRITICAL in either image; no secrets in the working tree. gitleaks over every commit: clean.
 
 ### Known gaps
 
-- The ML detector and the log-upload endpoint have no dedicated tests (both are exercised by the
-  demo seed and the route smoke test).
-- Reports and the public page still use Chart.js 2.9.4 from AdminLTE; the dashboard uses the
-  vendored Chart.js 4.
+- The headless browser check and ESLint run locally, not in CI (CI checks JavaScript syntax only).
+- The maps load tiles from `tile.openstreetmap.org`, the only outside request the dashboard
+  makes; tile requests carry the dashboard's origin (e.g. `http://127.0.0.1:8090`) as Referer.
 - Browser sessions use bearer tokens in `localStorage` (mitigated by escaping + CSP); `HttpOnly`
   cookies would be stronger.
 - No licence file: choose one before inviting reuse.
 
 ### Needs from you
 
-1. **Approve the force-push** of the rewritten history (`main` and `portfolio-cleanup`) to the
-   public GitHub repo. Until then the old history, including the leaked values, is still public.
-   Backup bundle: `../HoneyDash-backup-before-history-rewrite-2026-12-13.bundle`.
-2. **Rotate the old sensor API key** wherever it is still used, and tell the owner of the second
-   VPS that its IP, SSH port and username were public. GitHub caches, forks and clones may keep the
-   old commits even after the force-push; GitHub Support can purge cached views.
+1. **Rotate the old sensor API key** wherever it is still used, and tell the owner of the second
+   VPS that its IP, SSH port and username were public. The rewritten history is on GitHub now, but
+   caches, forks and clones may keep the old commits; GitHub Support can purge cached views.
+2. Once you are happy with the new history, delete the backup bundle
+   `../HoneyDash-backup-before-history-rewrite-2026-12-13.bundle` (it contains the old secrets).
 3. Optional: a MaxMind account for real GeoIP, a VirusTotal key, and a licence choice.
 
 ---

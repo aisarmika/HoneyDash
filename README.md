@@ -1,5 +1,7 @@
 # HoneyDash
 
+[![CI](https://github.com/aisarmika/HoneyDash/actions/workflows/ci.yml/badge.svg)](https://github.com/aisarmika/HoneyDash/actions/workflows/ci.yml)
+
 A real-time honeypot intelligence dashboard. HoneyDash collects attack data from
 [Cowrie](https://github.com/cowrie/cowrie) (SSH/Telnet) and
 [Dionaea](https://github.com/DinoTools/dionaea) (multi-protocol) honeypots, and from remote
@@ -130,7 +132,8 @@ Other targets:
 Without GeoLite2 files enrichment is skipped (the demo data has its own fictional locations).
 For real attacks, create a free account at <https://www.maxmind.com/en/geolite2/signup>, put
 `GEOIPUPDATE_ACCOUNT_ID` and `GEOIPUPDATE_LICENSE_KEY` in `.env`, run `make geoip`, then restart
-the backend. Lookups are local; attacker IPs are never sent to a third-party service.
+the backend. Lookups are local, so no attacker IP leaves the machine to be geolocated (only
+VirusTotal, if you enable it, receives IPs).
 
 ### VirusTotal
 
