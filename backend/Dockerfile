@@ -12,7 +12,10 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --require-hashes -r /tmp/requirements.txt \
-    && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin honeydash
+    && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin honeydash \
+    && install -d -o honeydash -g honeydash -m 700 /var/lib/honeydash/sensor-keys
+# /var/lib/honeydash/sensor-keys: where `python -m backend.cli sensors ensure`
+# writes keys when a volume is mounted there (the decoy lab does).
 
 # The package lives at /app/backend so `backend.main:app` and relative imports work.
 COPY . /app/backend/

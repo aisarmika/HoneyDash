@@ -18,6 +18,10 @@
 # A decoy writes its log to a volume; a forwarder next to it reads that volume
 # and posts the events to the backend. The decoys and the intruder never share
 # a network with the forwarders or the backend.
+#
+# Each decoy has its own key. lab-keys registers the decoys as internal sensors
+# (once; later runs keep the keys) and writes one key file per sensor to the
+# lab_keys volume. Each forwarder mounts only its own sensor's folder.
 
 x-decoy: &decoy
   build: ./lab/opencanary
@@ -42,12 +46,15 @@ x-forwarder: &forwarder
   depends_on:
     backend:
       condition: service_healthy
+    lab-keys:
+      condition: service_completed_successfully
   networks: [lab-ingest]
 
 x-forwarder-env: &forwarder-env
   HONEYDASH_URL: http://backend:8000
   ALLOW_HTTP: "1"          # plain HTTP only inside the lab-ingest network
-  SENSOR_API_KEY: ${SENSOR_API_KEY:-}
+  SENSOR_API_KEY_FILE: /keys/sensor.key
+  HEARTBEAT_SECONDS: "60"
   LOG_FORMAT: opencanary
   LOG_PATH: /logs/opencanary.log
   FORWARD_EXISTING: "1"    # HoneyDash ignores anything it already has
@@ -55,6 +62,34 @@ x-forwarder-env: &forwarder-env
 services:
   backend:
     networks: [lab-ingest]  # added to its internal and web networks
+
+  # One-shot: register the decoys and write their keys. Keys are never printed.
+  lab-keys:
+    image: honeydash-backend   # built by the backend service
+    pull_policy: never
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://honeydash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/honeydash
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    command:
+      - python
+      - -m
+      - backend.cli
+      - sensors
+      - ensure
+      - decoy-nas-01:internal
+      - decoy-db-01:internal
+      - --key-dir
+      - /var/lib/honeydash/sensor-keys
+    volumes:
+      - lab_keys:/var/lib/honeydash/sensor-keys
+    depends_on:
+      backend:
+        condition: service_healthy   # migrations have run
+    networks: [internal]
 
   decoy-nas-01:
     <<: *decoy
@@ -84,6 +119,12 @@ services:
     volumes:
       - decoy_nas_logs:/logs:ro
       - fwd_nas_state:/state
+      - type: volume
+        source: lab_keys
+        target: /keys
+        read_only: true
+        volume:
+          subpath: decoy-nas-01
 
   fwd-decoy-db-01:
     <<: *forwarder
@@ -93,6 +134,12 @@ services:
     volumes:
       - decoy_db_logs:/logs:ro
       - fwd_db_state:/state
+      - type: volume
+        source: lab_keys
+        target: /keys
+        read_only: true
+        volume:
+          subpath: decoy-db-01
 
   # A compromised staff laptop. It is wired into both networks because Docker
   # cannot route between internal networks; in an office a router would.
@@ -113,6 +160,7 @@ services:
         ipv4_address: 10.66.20.23
 
 volumes:
+  lab_keys:
   decoy_nas_logs:
   decoy_db_logs:
   fwd_nas_state:
