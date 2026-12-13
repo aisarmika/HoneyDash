@@ -11,6 +11,7 @@ from ..auth import require_analyst
 from ..database import get_db
 from ..models import Alert, Event, IPEnrichment, Session
 from ..rbac import data_router
+from ..services import zones
 
 logger = logging.getLogger(__name__)
 router = data_router()
@@ -502,7 +503,8 @@ async def get_sensors(
                    MAX(timestamp) AS last_seen,
                    COUNT(*) FILTER (
                        WHERE timestamp >= NOW() - INTERVAL '24 hours'
-                   ) AS event_count_24h
+                   ) AS event_count_24h,
+                   STRING_AGG(DISTINCT UPPER(protocol), ' • ' ORDER BY UPPER(protocol)) AS protocols_seen
             FROM events
             WHERE sensor IS NOT NULL
             GROUP BY sensor
@@ -528,7 +530,8 @@ async def get_sensors(
                 "last_seen": last_dt.isoformat() + "Z" if last_dt else None,
                 "event_count_24h": r.event_count_24h,
                 "online": online,
-                "protocols": sensor_protocols.get(r.sensor, "—"),
+                "protocols": sensor_protocols.get(r.sensor) or r.protocols_seen or "—",
+                "zone": zones.zone_for(r.sensor),
             }
         )
 
@@ -543,6 +546,7 @@ async def get_sensors(
                     "event_count_24h": 0,
                     "online": False,
                     "protocols": protos,
+                    "zone": zones.zone_for(name),
                 }
             )
 

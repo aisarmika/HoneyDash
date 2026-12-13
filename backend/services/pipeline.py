@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import AsyncSessionLocal
 from ..models import Event, IPEnrichment, MalwareSample, Session
 from . import normalizer as n
+from . import zones
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,9 @@ async def store_event(
     ``live`` controls notifications/WebSocket pushes; bulk loaders can pass
     ``evaluate_rules=False`` and call ``alerting.evaluate`` once per session.
     """
+    ev.zone = zones.zone_for(ev.sensor)
+    if ev.zone == zones.INTERNAL:
+        ev.severity = "high"  # nobody legitimate touches a decoy
     async with AsyncSessionLocal() as db, db.begin():
         event_db_id = await _store(db, ev)
 
@@ -75,6 +79,7 @@ async def _store(db: AsyncSession, ev: n.NormalizedEvent) -> int | None:
             protocol=ev.protocol,
             severity="low",
             attack_type=None,
+            zone=ev.zone,
         )
         .on_conflict_do_nothing(index_elements=["session_id"])
     )
@@ -110,6 +115,7 @@ async def _store(db: AsyncSession, ev: n.NormalizedEvent) -> int | None:
                 raw_json=ev.raw_json,
                 severity=ev.severity,
                 attack_type=ev.attack_type,
+                zone=ev.zone,
             )
             .on_conflict_do_nothing(constraint="uq_event_dedup")
             .returning(Event.id)
@@ -223,6 +229,7 @@ async def _broadcast(ev: n.NormalizedEvent, event_db_id: int) -> None:
                 "download_url": ev.url,
                 "severity": ev.severity,
                 "attack_type": ev.attack_type,
+                "zone": ev.zone,
                 "country": geo.country if geo else None,
                 "country_code": geo.country_code if geo else None,
                 "city": geo.city if geo else None,

@@ -69,6 +69,10 @@ class Settings(BaseSettings):
 
     # ── Remote sensors (/api/ingest) ────────────────────────────────────────
     sensor_api_key: str = ""  # empty disables ingest
+    # Sensors inside the organisation's network (decoys). Comma-separated names
+    # or shell-style patterns. Their activity is always high severity, raises
+    # the "Internal Decoy Contact" rule and never appears on the public page.
+    internal_sensors: str = "decoy-*"
 
     # ── Enrichment ──────────────────────────────────────────────────────────
     geoip_city_db: str = "/usr/share/GeoIP/GeoLite2-City.mmdb"
@@ -91,6 +95,10 @@ class Settings(BaseSettings):
     @property
     def ingest_enabled(self) -> bool:
         return bool(self.sensor_api_key)
+
+    @property
+    def internal_sensor_patterns(self) -> list[str]:
+        return [p.strip() for p in self.internal_sensors.split(",") if p.strip()]
 
 
 def insecure_settings(s: Settings) -> list[str]:

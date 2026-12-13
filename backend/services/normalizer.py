@@ -186,6 +186,7 @@ class NormalizedEvent:
     severity: str = "low"
     counter: str | None = None
     raw_json: str = "{}"
+    zone: str = "external"  # set by the pipeline from INTERNAL_SENSORS
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property

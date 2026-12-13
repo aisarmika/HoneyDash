@@ -78,6 +78,7 @@ class Session(Base):
     attack_type = Column(String, nullable=True)
     is_anomaly = Column(Boolean, nullable=False, default=False, server_default="false")
     anomaly_score = Column(Float, nullable=True)
+    zone = Column(String(10), nullable=False, default="external", server_default="external")
     created_at = Column(DateTime, server_default=UTC_NOW)
     updated_at = Column(DateTime, server_default=UTC_NOW, onupdate=UTC_NOW)
 
@@ -116,6 +117,7 @@ class Event(Base):
     raw_json = Column(Text, nullable=False)
     severity = Column(String(10), nullable=False, default="low", index=True)
     attack_type = Column(String, nullable=True)
+    zone = Column(String(10), nullable=False, default="external", server_default="external")
     created_at = Column(DateTime, server_default=UTC_NOW)
 
     __table_args__ = (

@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..database import AsyncSessionLocal
 from ..models import Alert, AlertRule, Session
+from . import zones
 from .normalizer import utcnow
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ CONDITIONS: dict[str, Condition] = {
     "commands_run_gt": Condition("Commands run >", "session"),
     "files_downloaded_gt": Condition("Files downloaded >", "session"),
     "distinct_ports_gt": Condition("Distinct ports from one source (in window) >", "source"),
+    "internal_decoy_contact": Condition(
+        "Any contact with an internal decoy", "session", uses_threshold=False
+    ),
 }
 
 DEFAULT_PORT_SCAN_WINDOW = 10  # minutes
@@ -51,6 +55,12 @@ DEFAULT_RULES = [
         "threshold": 4,
         "window_minutes": DEFAULT_PORT_SCAN_WINDOW,
         "severity": "medium",
+    },
+    {
+        "name": "Internal Decoy Contact",
+        "condition": "internal_decoy_contact",
+        "threshold": 0,
+        "severity": "high",
     },
 ]
 
@@ -84,6 +94,9 @@ def session_rule_hit(rule: AlertRule, sess: Session) -> str | None:
         return f"{sess.commands_run} commands executed (threshold {t})"
     if rule.condition == "files_downloaded_gt" and (sess.files_downloaded or 0) > t:
         return f"{sess.files_downloaded} files downloaded (threshold {t})"
+    if rule.condition == "internal_decoy_contact" and sess.zone == zones.INTERNAL:
+        what = sess.attack_type or (sess.protocol or "unknown").upper() + " contact"
+        return f"internal decoy {sess.sensor} touched: {what}"
     return None
 
 
