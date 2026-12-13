@@ -566,11 +566,12 @@ OPENCANARY_IGNORED = frozenset({1000, 1001, 1002, 1003, 1004, 1005, 1006, 2001, 
 _OPENCANARY_EVENT_RE = re.compile(r"^opencanary\.(\d{1,6})$")
 
 
-def _canary_secret(value: Any) -> Any:
-    """VNC reports the password only if it is in OpenCanary's common list."""
-    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
-        return None
-    return value
+# Placeholders OpenCanary writes instead of a value.
+_CANARY_PLACEHOLDERS = frozenset({"<not supplied>", "<Password was not in the common list>"})
+
+
+def _canary_value(value: Any) -> Any:
+    return None if value in _CANARY_PLACEHOLDERS else value
 
 
 def _from_opencanary_payload(data: dict[str, Any], base: dict[str, Any]) -> NormalizedEvent | None:
@@ -593,8 +594,8 @@ def _from_opencanary_payload(data: dict[str, Any], base: dict[str, Any]) -> Norm
     elif protocol == "http" and base["dst_port"] == 443:
         protocol = "https"
 
-    username = logdata.get("USERNAME")
-    password = logdata.get("PASSWORD") or _canary_secret(logdata.get("VNC Password"))
+    username = _canary_value(logdata.get("USERNAME"))
+    password = _canary_value(logdata.get("PASSWORD") or logdata.get("VNC Password"))
     password = password or logdata.get("COMMUNITY_STRING")
     command = None
     if spec.counter == COMMAND:

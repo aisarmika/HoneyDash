@@ -219,6 +219,9 @@ def test_opencanary_fields():
     vnc = normalise(canary(12001, {"VNC Password": "<Password was not in the common list>"}, dst_port=5900))
     assert vnc.password is None and vnc.counter == n.LOGIN_FAILED
     assert normalise(canary(12001, {"VNC Password": "password"}, dst_port=5900)).password == "password"
+    # A login form posted without fields.
+    form = normalise(canary(3001, {"USERNAME": "<not supplied>", "PASSWORD": "<not supplied>"}, dst_port=80))
+    assert (form.username, form.password, form.counter) == (None, None, n.LOGIN_FAILED)
 
 
 @pytest.mark.parametrize("logtype", [1000, 1001, 1004, 2001, 3003, 4001])
