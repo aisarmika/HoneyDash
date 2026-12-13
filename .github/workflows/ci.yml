@@ -88,22 +88,16 @@ jobs:
         run: docker build --pull -t honeydash-backend:ci backend
       - name: Build frontend image
         run: docker build --pull -t honeydash-frontend:ci frontend
-      - name: Trivy cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/trivy
-          key: trivy-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: trivy-${{ runner.os }}-
       - name: Scan images (fail on fixable HIGH/CRITICAL)
         run: |
           for image in honeydash-backend:ci honeydash-frontend:ci; do
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+              -v trivy-cache:/root/.cache/trivy \
               "$TRIVY_IMAGE" image --quiet --exit-code 1 --ignore-unfixed \
               --severity HIGH,CRITICAL "$image"
           done
       - name: Scan repository for secrets
         run: |
-          docker run --rm -v "$PWD:/src:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+          docker run --rm -v "$PWD:/src:ro" -v trivy-cache:/root/.cache/trivy \
             "$TRIVY_IMAGE" fs --quiet --exit-code 1 --scanners secret /src
