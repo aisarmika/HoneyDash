@@ -1,0 +1,5 @@
+# OpenCanary for the lab decoys. Compile with uv (pip-tools cannot override
+# OpenCanary's exact pins):
+#   uv pip compile --python-version 3.12 --generate-hashes --override overrides.txt \
+#       --output-file requirements.txt requirements.in
+opencanary==0.9.10

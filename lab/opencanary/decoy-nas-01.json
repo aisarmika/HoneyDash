@@ -1,0 +1,27 @@
+{
+    "device.node_id": "decoy-nas-01",
+    "ip.ignorelist": [],
+    "logtype.ignorelist": [],
+    "ftp.enabled": true,
+    "ftp.port": 21,
+    "ftp.banner": "NAS-FS02 FTP server ready",
+    "http.enabled": true,
+    "http.port": 80,
+    "http.banner": "Apache/2.4.62 (Debian)",
+    "http.skin": "nasLogin",
+    "http.log_unimplemented_method_requests": true,
+    "http.log_redirect_request": false,
+    "logger": {
+        "class": "PyLogger",
+        "kwargs": {
+            "formatters": {"plain": {"format": "%(message)s"}},
+            "handlers": {
+                "file": {
+                    "class": "logging.FileHandler",
+                    "filename": "/var/log/opencanary/opencanary.log",
+                    "formatter": "plain"
+                }
+            }
+        }
+    }
+}

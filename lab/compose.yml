@@ -1,0 +1,140 @@
+# HoneyDash decoy lab: a small company network with two OpenCanary decoys.
+#
+#   make lab          start HoneyDash + the lab
+#   make lab-attack   run the scripted intruder from a staff laptop
+#   make lab-down     stop it all (data is kept)
+#
+# Used on top of the main file:
+#   docker compose -f docker-compose.yml -f lab/compose.yml up -d --build
+# Paths are relative to the project folder (the first file's folder).
+#
+# Layout (nothing is published to the host, and no lab network reaches the
+# internet or HoneyDash):
+#
+#   corp-staff   10.66.10.0/24  staff laptops, decoy-nas-01 (.50: NAS web login, FTP)
+#   corp-servers 10.66.20.0/24  decoy-db-01 (.30: SSH, MySQL, Redis)
+#   lab-ingest   (no subnet)    the forwarders and HoneyDash's backend only
+#
+# A decoy writes its log to a volume; a forwarder next to it reads that volume
+# and posts the events to the backend. The decoys and the intruder never share
+# a network with the forwarders or the backend.
+
+x-decoy: &decoy
+  build: ./lab/opencanary
+  image: honeydash-lab-opencanary
+  pull_policy: build
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp, /var/tmp]   # /var/tmp holds the decoy's generated SSH host key
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: 0   # bind 21/22/80 without root
+
+x-forwarder: &forwarder
+  build: ./sensor
+  image: honeydash-forwarder
+  pull_policy: build
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  depends_on:
+    backend:
+      condition: service_healthy
+  networks: [lab-ingest]
+
+x-forwarder-env: &forwarder-env
+  HONEYDASH_URL: http://backend:8000
+  ALLOW_HTTP: "1"          # plain HTTP only inside the lab-ingest network
+  SENSOR_API_KEY: ${SENSOR_API_KEY:-}
+  LOG_FORMAT: opencanary
+  LOG_PATH: /logs/opencanary.log
+  FORWARD_EXISTING: "1"    # HoneyDash ignores anything it already has
+
+services:
+  backend:
+    networks: [lab-ingest]  # added to its internal and web networks
+
+  decoy-nas-01:
+    <<: *decoy
+    hostname: nas-fs02
+    volumes:
+      - ./lab/opencanary/decoy-nas-01.json:/etc/opencanaryd/opencanary.conf:ro
+      - decoy_nas_logs:/var/log/opencanary
+    networks:
+      corp-staff:
+        ipv4_address: 10.66.10.50
+
+  decoy-db-01:
+    <<: *decoy
+    hostname: db-prod-03
+    volumes:
+      - ./lab/opencanary/decoy-db-01.json:/etc/opencanaryd/opencanary.conf:ro
+      - decoy_db_logs:/var/log/opencanary
+    networks:
+      corp-servers:
+        ipv4_address: 10.66.20.30
+
+  fwd-decoy-nas-01:
+    <<: *forwarder
+    environment:
+      <<: *forwarder-env
+      SENSOR_NAME: decoy-nas-01
+    volumes:
+      - decoy_nas_logs:/logs:ro
+      - fwd_nas_state:/state
+
+  fwd-decoy-db-01:
+    <<: *forwarder
+    environment:
+      <<: *forwarder-env
+      SENSOR_NAME: decoy-db-01
+    volumes:
+      - decoy_db_logs:/logs:ro
+      - fwd_db_state:/state
+
+  # A compromised staff laptop. It is wired into both networks because Docker
+  # cannot route between internal networks; in an office a router would.
+  # Run on demand: make lab-attack
+  intruder:
+    build: ./lab/intruder
+    image: honeydash-lab-intruder
+    pull_policy: build
+    profiles: [attack]
+    hostname: laptop-hr-17
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]      # nmap ARP sweeps and SYN scans
+    security_opt: [no-new-privileges:true]
+    networks:
+      corp-staff:
+        ipv4_address: 10.66.10.23
+      corp-servers:
+        ipv4_address: 10.66.20.23
+
+volumes:
+  decoy_nas_logs:
+  decoy_db_logs:
+  fwd_nas_state:
+  fwd_db_state:
+
+# The corp networks hold the decoys and the intruder. internal: no route out.
+# inhibit_ipv4: the host gets no address on them, so nothing in the lab can
+# reach services listening on the host.
+networks:
+  corp-staff:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: 10.66.10.0/24
+  corp-servers:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: 10.66.20.0/24
+  lab-ingest:
+    internal: true
