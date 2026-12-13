@@ -196,6 +196,7 @@ class Alert(Base):
     acknowledged_by = Column(String(255), nullable=True)
     resolved_at = Column(DateTime, nullable=True)
     resolved_by = Column(String(255), nullable=True)
+    zone = Column(String(10), nullable=False, default="external", server_default="external")
     updated_at = Column(DateTime, server_default=UTC_NOW, onupdate=UTC_NOW)
 
 
@@ -257,3 +258,27 @@ class MalwareSample(Base):
     vt_family = Column(String(100), nullable=True)
     vt_checked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=UTC_NOW)
+
+
+class Sensor(Base):
+    """A registered remote sensor with its own ingest key.
+
+    The key decides the sensor's name and zone: events sent with it are
+    recorded under ``name`` whatever the payload says. Only a SHA-256 of the
+    key is stored; the key itself is shown once, when created or rotated.
+    """
+
+    __tablename__ = "sensors"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(64), nullable=False, unique=True)
+    zone = Column(String(10), nullable=False, default="external", server_default="external")
+    description = Column(String(255), nullable=True)
+    key_hash = Column(String(64), nullable=False, unique=True)
+    key_prefix = Column(String(16), nullable=False)  # shown in the UI to tell keys apart
+    created_at = Column(DateTime, nullable=False, server_default=UTC_NOW)
+    created_by = Column(String(255), nullable=True)
+    key_rotated_at = Column(DateTime, nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)  # last accepted request of any kind
+    last_heartbeat_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)

@@ -27,6 +27,7 @@ from .routes import (
     remediation,
     reports,
     retention,
+    sensors,
     sessions,
     system,
     upload,
@@ -143,6 +144,9 @@ app.include_router(attacker.router, prefix="/api/attacker", tags=["attacker"], d
 app.include_router(remediation.router, prefix="/api/remediation", tags=["remediation"], dependencies=analyst)
 app.include_router(alert_rules.router, prefix="/api/alert-rules", tags=["alert-rules"], dependencies=analyst)
 app.include_router(system.router, prefix="/api/system", tags=["system"], dependencies=analyst)
+app.include_router(
+    sensors.router, prefix="/api/sensors", tags=["sensors"], dependencies=analyst
+)  # changes: admin
 
 # Admins only
 app.include_router(

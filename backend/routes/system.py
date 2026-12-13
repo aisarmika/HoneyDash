@@ -7,12 +7,12 @@ from __future__ import annotations
 import os
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..database import get_db
-from ..models import CollectorState
+from ..models import CollectorState, Sensor
 from ..services import enrichment
 
 router = APIRouter()  # mounted with require_analyst in main.py
@@ -39,12 +39,18 @@ async def system_status(db: AsyncSession = Depends(get_db)):
         }
 
     vt = enrichment.vt_client()
+    registered = await db.scalar(select(func.count(Sensor.id)).where(Sensor.revoked_at.is_(None))) or 0
     return {
         "collectors": {
             "cowrie": collector("cowrie", settings.cowrie_log_path, settings.cowrie_sensor_name),
             "dionaea": collector("dionaea", settings.dionaea_db_path, settings.dionaea_sensor_name),
         },
-        "ingest": {"enabled": settings.ingest_enabled, "endpoint": "/api/ingest/batch"},
+        "ingest": {
+            "enabled": bool(settings.sensor_api_key) or registered > 0,
+            "endpoint": "/api/ingest/batch",
+            "registered_sensors": registered,
+            "shared_key_enabled": bool(settings.sensor_api_key),
+        },
         "enrichment": {
             "geoip_available": enrichment.geoip().available,
             "virustotal_enabled": not vt.disabled,

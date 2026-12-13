@@ -3,15 +3,16 @@
 POST /api/ingest/event   one JSON event
 POST /api/ingest/batch   JSON array of up to 500 events
 
-Authentication: ``X-Sensor-Key: <SENSOR_API_KEY>`` (ingest is disabled when
-the key is not configured). Payloads use Cowrie's field names; see
+Authentication: ``X-Sensor-Key``, either a registered sensor's own key
+(the sensor's name and zone then come from its registration) or the shared
+``SENSOR_API_KEY``, which may not use a registered sensor's name. Ingest is
+unavailable while neither exists. Payloads use Cowrie's field names; see
 docs/ingest-api.md for the accepted event families (cowrie.*, dionaea.*,
-web.*, and custom ids from authenticated sensors).
+opencanary.*, web.*, and custom ids from authenticated sensors).
 """
 
 from __future__ import annotations
 
-import hmac
 import json
 from typing import Any, Literal
 
@@ -19,7 +20,8 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, ValidationError
 
 from ..config import settings
-from ..services.normalizer import from_ingest
+from ..services import sensors
+from ..services.normalizer import NormalizedEvent, from_ingest
 from ..services.pipeline import store_event
 
 router = APIRouter()
@@ -46,11 +48,45 @@ class IngestEvent(BaseModel):
     attack_type: str | None = Field(None, max_length=64)
 
 
-def _check_key(x_sensor_key: str | None) -> None:
-    if not settings.ingest_enabled:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Ingest is disabled")
-    if not x_sensor_key or not hmac.compare_digest(x_sensor_key.encode(), settings.sensor_api_key.encode()):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing X-Sensor-Key header")
+async def _authenticate(x_sensor_key: str | None) -> sensors.Identity:
+    identity = await sensors.authenticate(x_sensor_key)
+    if identity is not None:
+        return identity
+    if not settings.sensor_api_key and not await sensors.any_active():
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Ingest is disabled: register a sensor or set SENSOR_API_KEY",
+        )
+    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing X-Sensor-Key header")
+
+
+class _Sender:
+    """Applies the sender's identity to each event of a request."""
+
+    def __init__(self, identity: sensors.Identity, taken: set[str]):
+        self.identity = identity
+        self.taken = taken  # registered names the shared key may not use
+
+    @classmethod
+    async def create(cls, identity: sensors.Identity) -> _Sender:
+        taken = set() if identity.registered else await sensors.registered_names()
+        return cls(identity, taken)
+
+    def normalise(self, data: dict[str, Any]) -> NormalizedEvent | None:
+        if self.identity.registered:
+            data["sensor"] = self.identity.name  # the key decides, whatever the payload says
+        ev = from_ingest(data)
+        if ev is None:
+            return None
+        if self.identity.registered:
+            ev.zone = self.identity.zone
+        elif ev.sensor in self.taken:
+            raise ValueError(f"sensor {ev.sensor!r} is registered: send its events with its own key")
+        return ev
+
+    async def done(self) -> None:
+        if self.identity.registered:
+            await sensors.touch(self.identity.sensor_id)
 
 
 async def _read_json(request: Request) -> Any:
@@ -87,13 +123,13 @@ def _error_text(exc: Exception) -> str:
 
 @router.post("/event", status_code=202)
 async def ingest_event(request: Request, x_sensor_key: str | None = Header(default=None)):
-    _check_key(x_sensor_key)
+    sender = await _Sender.create(await _authenticate(x_sensor_key))
     body = await _read_json(request)
     try:
-        data = _validate(body)
+        ev = sender.normalise(_validate(body))
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _error_text(exc)) from exc
-    ev = from_ingest(data)
+    await sender.done()
     if ev is None:  # valid, but a type HoneyDash does not record (e.g. cowrie.client.kex)
         return {"accepted": 0, "ignored": 1, "duplicate": False}
     result = await store_event(ev)
@@ -102,7 +138,7 @@ async def ingest_event(request: Request, x_sensor_key: str | None = Header(defau
 
 @router.post("/batch", status_code=202)
 async def ingest_batch(request: Request, x_sensor_key: str | None = Header(default=None)):
-    _check_key(x_sensor_key)
+    sender = await _Sender.create(await _authenticate(x_sensor_key))
     body = await _read_json(request)
     if not isinstance(body, list):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Expected a JSON array")
@@ -113,7 +149,7 @@ async def ingest_batch(request: Request, x_sensor_key: str | None = Header(defau
     errors: list[dict[str, Any]] = []
     for index, item in enumerate(body):
         try:
-            ev = from_ingest(_validate(item))
+            ev = sender.normalise(_validate(item))
             if ev is None:
                 ignored += 1
                 continue
@@ -123,6 +159,7 @@ async def ingest_batch(request: Request, x_sensor_key: str | None = Header(defau
             rejected += 1
             if len(errors) < 10:
                 errors.append({"index": index, "error": _error_text(exc)})
+    await sender.done()
     return {
         "accepted": accepted,
         "ignored": ignored,

@@ -68,7 +68,8 @@ class Settings(BaseSettings):
     log_catchup_on_start: bool = False
 
     # ── Remote sensors (/api/ingest) ────────────────────────────────────────
-    sensor_api_key: str = ""  # empty disables ingest
+    # Shared key for sensors that are not registered (empty: registered sensors only).
+    sensor_api_key: str = ""
     # Sensors inside the organisation's network (decoys). Comma-separated names
     # or shell-style patterns. Their activity is always high severity, raises
     # the "Internal Decoy Contact" rule and never appears on the public page.
@@ -91,10 +92,6 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
-
-    @property
-    def ingest_enabled(self) -> bool:
-        return bool(self.sensor_api_key)
 
     @property
     def internal_sensor_patterns(self) -> list[str]:

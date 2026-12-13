@@ -44,7 +44,8 @@ async def store_event(
     ``live`` controls notifications/WebSocket pushes; bulk loaders can pass
     ``evaluate_rules=False`` and call ``alerting.evaluate`` once per session.
     """
-    ev.zone = zones.zone_for(ev.sensor)
+    if ev.zone is None:
+        ev.zone = zones.zone_for(ev.sensor)
     if ev.zone == zones.INTERNAL:
         ev.severity = "high"  # nobody legitimate touches a decoy
     async with AsyncSessionLocal() as db, db.begin():

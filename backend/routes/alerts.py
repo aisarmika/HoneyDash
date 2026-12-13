@@ -49,9 +49,12 @@ async def list_alerts(
     status: Literal["", "new", "acknowledged", "resolved", "open"] = Query(""),
     severity: Literal["", "low", "medium", "high"] = Query(""),
     sensor: str = Query("", max_length=64),
+    zone: Literal["", "internal", "external"] = Query(""),
     db: AsyncSession = Depends(get_db),
 ):
     filters = []
+    if zone:
+        filters.append(Alert.zone == zone)
     if status == "open":
         filters.append(Alert.status != "resolved")
     elif status:

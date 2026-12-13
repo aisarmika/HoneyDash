@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +50,7 @@ async def list_events(
     severity: str = Query("", max_length=10),
     src_ip: str = Query("", max_length=64),
     sensor: str = Query("", max_length=64),
+    zone: Literal["", "internal", "external"] = Query(""),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -61,6 +64,8 @@ async def list_events(
         filters.append(Event.src_ip == src_ip)
     if sensor:
         filters.append(Event.sensor == sensor)
+    if zone:
+        filters.append(Event.zone == zone)
 
     total = await db.scalar(select(func.count(Event.id)).where(*filters))
 

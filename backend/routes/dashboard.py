@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import require_analyst
 from ..database import get_db
-from ..models import Alert, Event, IPEnrichment, Session
+from ..models import Alert, Event, IPEnrichment, Sensor, Session
 from ..rbac import data_router
 from ..services import zones
 
@@ -494,8 +494,13 @@ async def get_malware_recent(
 async def get_sensors(
     db: AsyncSession = Depends(get_db),
 ):
-    """Sensor health: last-seen time and 24 h event count per sensor name."""
+    """Sensor health: last-seen time and 24 h event count per sensor name.
+
+    Registered sensors also count heartbeats as signs of life, so a quiet
+    decoy (no contact is normal for a decoy) still shows as online.
+    """
     cutoff_online = _now_utc() - timedelta(minutes=5)
+    registered = {s.name: s for s in (await db.execute(select(Sensor))).scalars()}
     result = await db.execute(
         text(
             """
@@ -504,7 +509,8 @@ async def get_sensors(
                    COUNT(*) FILTER (
                        WHERE timestamp >= NOW() - INTERVAL '24 hours'
                    ) AS event_count_24h,
-                   STRING_AGG(DISTINCT UPPER(protocol), ' • ' ORDER BY UPPER(protocol)) AS protocols_seen
+                   STRING_AGG(DISTINCT UPPER(protocol), ' • ' ORDER BY UPPER(protocol)) AS protocols_seen,
+                   BOOL_OR(zone = 'internal') AS any_internal
             FROM events
             WHERE sensor IS NOT NULL
             GROUP BY sensor
@@ -520,35 +526,42 @@ async def get_sensors(
         "dionaea-01": "HTTP • SMB • FTP • MySQL • MSSQL • SIP",
     }
 
-    sensors = []
-    for r in rows:
-        last_dt = r.last_seen
-        online = bool(last_dt and last_dt >= cutoff_online)
-        sensors.append(
-            {
-                "name": r.sensor,
-                "last_seen": last_dt.isoformat() + "Z" if last_dt else None,
-                "event_count_24h": r.event_count_24h,
-                "online": online,
-                "protocols": sensor_protocols.get(r.sensor) or r.protocols_seen or "—",
-                "zone": zones.zone_for(r.sensor),
-            }
+    def entry(name, last_dt, count, protocols, zone):
+        reg = registered.get(name)
+        if reg is not None and reg.last_seen_at and (last_dt is None or reg.last_seen_at > last_dt):
+            last_dt = reg.last_seen_at
+        return {
+            "name": name,
+            "last_seen": last_dt.isoformat() + "Z" if last_dt else None,
+            "event_count_24h": count,
+            "online": bool(last_dt and last_dt >= cutoff_online) and not (reg and reg.revoked_at),
+            "protocols": protocols,
+            "zone": reg.zone if reg is not None else zone,
+            "registered": reg is not None,
+            "revoked": bool(reg and reg.revoked_at),
+        }
+
+    sensors = [
+        entry(
+            r.sensor,
+            r.last_seen,
+            r.event_count_24h,
+            sensor_protocols.get(r.sensor) or r.protocols_seen or "—",
+            zones.INTERNAL if r.any_internal else zones.zone_for(r.sensor),
         )
+        for r in rows
+    ]
+    seen_names = {s["name"] for s in sensors}
+    # Registered sensors that have sent no events yet (revoked ones only if they had)
+    for name, reg in registered.items():
+        if name not in seen_names and reg.revoked_at is None:
+            sensors.append(entry(name, None, 0, "—", reg.zone))
+            seen_names.add(name)
 
     # Add known sensors with zero events so they always appear
-    seen_names = {s["name"] for s in sensors}
     for name, protos in sensor_protocols.items():
         if name not in seen_names:
-            sensors.append(
-                {
-                    "name": name,
-                    "last_seen": None,
-                    "event_count_24h": 0,
-                    "online": False,
-                    "protocols": protos,
-                    "zone": zones.zone_for(name),
-                }
-            )
+            sensors.append(entry(name, None, 0, protos, zones.zone_for(name)))
 
     return {
         "sensors": sensors,
